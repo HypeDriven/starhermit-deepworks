@@ -55,7 +55,6 @@ export function loadSfx(): void {
   for (const name of new Set(Object.values(SAMPLES))) {
     loadClip(`sfx/${name}.opus`).then((c) => { clips.set(name, c); }, (e: unknown) => console.warn(`sfx ${name}: ${String(e)}`));
   }
-  renderBeds();
 }
 /** cb(captionKey) for each captioned cue (an English key). */
 export function setOnCaption(cb: (key: string) => void): void { onCaption = cb; }
@@ -154,7 +153,17 @@ function nextVariant(): number {
 export function setIntensity(v: number): void { intensity = Math.max(0, Math.min(1, v)); }
 
 /** Each frame once the mixer runs: the rumble, then the music's steps by mixer time. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  void (async () => {
+    renderBeds();
+  })();
+}
+
 export function update(): void {
+  startBeds();
   if (context.state !== "running") return;
   try {
     if (rumbleBed && !rumble) rumble = playClip(rumbleBed, { bus: "effects", gain: suspended ? 0 : RUMBLE_GAIN, loop: true });
