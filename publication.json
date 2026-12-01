@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:00:59.974698+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:39:08.330567+00:00",
+    "coverArtUpdatedAt": "2026-12-01T19:23:21.040642+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:39:08.317324+00:00",
+      "deployedAt": "2026-12-01T19:23:21.028321+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Manage a layered mine, assign crews, upgrade your lift, and automate production to keep earnings growing.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:39:08.668Z",
-  "sourceCommit": "b2bdd4aa8c554e995d0fff6afcae58519861a2eb",
-  "bytesReceived": 3675398,
-  "archiveSha256": "2b4de646c6605bd903c0472ea5e9595c0a5d4b6682c373607d0535a9f295e526",
+  "publishedAt": "2026-12-01T19:23:21.207Z",
+  "sourceCommit": "619fe1df62c91cddb8edb567bb13d5e3236d8355",
+  "bytesReceived": 3675312,
+  "archiveSha256": "3c87f41facddebd93df5a6d9f6c3035e52d6420c5c24bf811e23f91bb5839db2",
   "indexSha256": "32f7bd1b52ad8a3b1604e8f45a3926f8d41d05fe5c806189d683921d0db06734",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 3675398,
+    "bytesReceived": 3675312,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
