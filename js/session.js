@@ -169,6 +169,7 @@
     var st = storage();
     if (!st) return false;
     try {
+    if (run.state.processing || run.state.conveyor || run.state.research) flushAdvance(run);
     var payload = JSON.stringify({
       v: 1, runId: run.id, mode: run.mode, contentId: run.contentId,
       contentVersion: run.contentVersion, seed: run.seed,
@@ -211,6 +212,7 @@
     var cap = awayCapSec || state.ruleset.awayCapSec || 28800;
     var simSec = Math.min(elapsedSec, cap);
     var earnedBefore = state.lifetimeEarned;
+    var log = data.log || [];
     if (simSec > 5 && !state.terminal) {
       // away sim: no flare claims possible; advance in 1s chunks
       var remaining = simSec * 1000;
@@ -219,8 +221,11 @@
         R.advance(state, chunk);
         remaining -= chunk;
       }
+      if (R.fixedStep(state)) {
+        log = log.concat({ id: newCmdId(data.runId), type: 'advance', ms: simSec * 1000 });
+      }
     }
-    return {
+    var resumed = {
       state: state,
       away: {
         seconds: simSec,
@@ -229,6 +234,8 @@
       },
       meta: data
     };
+    if (R.fixedStep(state)) resumed.log = log;
+    return resumed;
   }
 
   // ------------------------------------------------------------ profile ---

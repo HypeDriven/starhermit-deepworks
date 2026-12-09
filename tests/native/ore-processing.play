@@ -1,0 +1,28 @@
+# viewport 390x844
+until 600 Daily Vein
+frames 15
+touch =Play
+until 150 Choose your shift
+frames 12
+touch Free play at your chosen difficulty
+until 150 Ore Processing
+frames 12
+touch Ore Processing
+until 150 Start shift
+frames 12
+touch =Start shift
+until 150 Endless shift
+frames 200
+touch =Washer
+until 150 Build washer
+expect 50% more credits
+save ore-washer-before
+touch Build washer
+until 150 Washed ore sold
+frames 150
+expect Washer bin
+expect 2.0 / 2.0
+save ore-washer-running
+touch =Back to mine
+frames 15
+save ore-washer-mine

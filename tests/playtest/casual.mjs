@@ -1,0 +1,12 @@
+import { boot } from './lib.mjs';
+const g = await boot('casual');
+await g.press(720, 421, 20);
+await g.press(1012, 244, 5); await g.shot('sel1');
+await g.key('Enter', 6); await g.shot('assigned');
+await g.key('h', 5); await g.shot('hired');
+await g.key('Enter', 6); await g.shot('assigned2');
+await g.sleep(25); await g.shot('w1');
+await g.key('h', 3); await g.key('Enter', 3); await g.sleep(25); await g.shot('w2');
+await g.sleep(30); await g.shot('w3');
+await g.done();
+process.exit(0);

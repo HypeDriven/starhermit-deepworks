@@ -64,11 +64,14 @@
       id: 'learn-1', name: 'Hands in the Dark', version: CONTENT_VERSION,
       theme: 'emberdeep',
       intro: 'Workers dig on their own seam. Assign your idle worker to Layer 1.',
-      ruleset: { startWorkers: 3, startCoins: 0, layerCount: 2, startUnlocked: 1, mechanics: { flares: false, foreman: false } },
-      setup: function (state) { state.layers[0].workers = 2; state.workers.idle = 1; },
+      ruleset: { startWorkers: 2, startCoins: 30 * R.COIN_SCALE, layerCount: 2, startUnlocked: 1, liftCapBase: 16000, mechanics: { flares: false, foreman: false } },
+      setup: function (state) { state.layers[0].workers = 1; state.workers.idle = 1; },
       steps: [
-        { text: 'You have 1 idle worker. Assign them to Layer 1 (tap the layer, then Assign — or press {assign}).', require: { type: 'assign', layer: 0 } },
-        { text: 'Ore is flowing into the bin and the lift sells it. Wait until you have earned 10 credits.', require: { type: 'earn', amount: 10 * R.COIN_SCALE } }
+        { text: 'You have 1 idle worker. Tap Layer 1, then Assign.', require: { type: 'assign', layer: 0 } },
+        { text: 'Ore is selling. Earn 10 credits.', require: { type: 'earn', amount: 10 * R.COIN_SCALE } },
+        { text: 'More hands, more ore. Hire a worker.', require: { type: 'hire' } },
+        { text: 'Put the new worker on Layer 1.', require: { type: 'assign', layer: 0 } },
+        { text: 'Watch the credits climb. Earn 50 credits.', require: { type: 'earn', amount: 50 * R.COIN_SCALE } }
       ],
       goals: null, parSec: 120
     },
@@ -76,7 +79,7 @@
       id: 'learn-2', name: 'Deeper Pockets', version: CONTENT_VERSION,
       theme: 'emberdeep',
       intro: 'Credits buy progress. Hire a worker, then upgrade the shaft.',
-      ruleset: { startWorkers: 2, startCoins: 200 * R.COIN_SCALE, layerCount: 2, startUnlocked: 1, mechanics: { flares: false, foreman: false } },
+      ruleset: { startWorkers: 2, startCoins: 200 * R.COIN_SCALE, layerCount: 2, startUnlocked: 1, liftCapBase: 16000, mechanics: { flares: false, foreman: false } },
       steps: [
         { text: 'Hire a worker. New hands arrive idle — assign them.', require: { type: 'hire' } },
         { text: 'Assign the idle worker to Layer 1.', require: { type: 'assign', layer: 0 } },
@@ -134,14 +137,14 @@
 
   // Block 1 (1–5): extraction fundamentals
   stage(1, 'First Shift', 'emberdeep',
-    { startCoins: 80e3, startWorkers: 2, layerCount: 2, mechanics: { flares: false, foreman: false } },
-    { type: 'earn', amount: 500e3 }, 220, 'Assign workers, hire when you can.');
+    { startCoins: 80e3, startWorkers: 2, layerCount: 2, flareEveryMinSec: 12, flareEveryMaxSec: 18, mechanics: { flares: true, foreman: false } },
+    { type: 'earn', amount: 500e3 }, 120, 'Assign workers, hire when you can.');
   stage(2, 'Full Crew', 'emberdeep',
-    { startCoins: 120e3, startWorkers: 3, layerCount: 2, mechanics: { flares: false, foreman: false } },
-    { type: 'earn', amount: 1200e3 }, 380, 'Hiring compounds — idle hands earn nothing.');
+    { startCoins: 120e3, startWorkers: 3, layerCount: 2, flareEveryMinSec: 12, flareEveryMaxSec: 18, mechanics: { flares: true, foreman: false } },
+    { type: 'earn', amount: 1200e3 }, 240, 'Hiring compounds — idle hands earn nothing.');
   stage(3, 'Sharp Picks', 'emberdeep',
-    { startCoins: 200e3, startWorkers: 3, layerCount: 2, mechanics: { flares: false, foreman: false } },
-    { type: 'earn', amount: 2500e3 }, 460, 'Shaft upgrades raise rate and bin size.');
+    { startCoins: 200e3, startWorkers: 3, layerCount: 2, flareEveryMinSec: 12, flareEveryMaxSec: 18, mechanics: { flares: true, foreman: false } },
+    { type: 'earn', amount: 2500e3 }, 330, 'Shaft upgrades raise rate and bin size.');
   stage(4, 'Rich Vein', 'glacier',
     { startCoins: 150e3, startWorkers: 3, layerCount: 3, startUnlocked: 2, unlockBase: 250e3, mechanics: { flares: true, foreman: false } },
     { type: 'earn', amount: 4000e3 }, 300, 'Flares are free money — do not miss them.');
@@ -319,7 +322,16 @@
     { id: 'prospector', name: 'Prospector', overrides: { startCoins: 150e3, startWorkers: 3, layerCount: 3, startUnlocked: 2, hireGrowth: 1.3 } },
     { id: 'miner', name: 'Miner', overrides: {} },
     { id: 'foreman', name: 'Foreman', overrides: { startCoins: 60e3, startWorkers: 2, hireBase: 60e3, unlockBase: 200e3, liftCapBase: 6000 } },
-    { id: 'overseer', name: 'Overseer', overrides: { startCoins: 40e3, startWorkers: 2, hireBase: 80e3, unlockBase: 300e3, liftCapBase: 4500, liftCycleBase: 6000, layerCount: 6, startUnlocked: 1 } }
+    { id: 'overseer', name: 'Overseer', overrides: { startCoins: 40e3, startWorkers: 2, hireBase: 80e3, unlockBase: 300e3, liftCapBase: 4500, liftCycleBase: 6000, layerCount: 6, startUnlocked: 1 } },
+    { id: 'deep-survey', name: 'Deep Survey', overrides: { geology: true, startCoins: 250e3, startWorkers: 3, startUnlocked: 2 } },
+    { id: 'ore-processing', name: 'Ore Processing', overrides: { processing: true, geology: true, startCoins: 95e3, startWorkers: 3, startUnlocked: 2 } },
+    { id: 'pipeworks', name: 'Pipeworks', overrides: { processing: true, pipes: true, geology: true, startCoins: 125e3, startWorkers: 3, startUnlocked: 2 } },
+    { id: 'conveyor-run', name: 'Conveyor Run', overrides: { conveyor: true, geology: true, startCoins: 180e3, startWorkers: 3, startCrew: [2, 1], startUnlocked: 2 } },
+    { id: 'research-shift', name: 'Research Shift', overrides: { research: true, processing: true, pipes: true, conveyor: true, geology: true, startCoins: 220e3, startWorkers: 3, startCrew: [2, 1], startUnlocked: 2 } },
+    { id: 'tailings-shift', name: 'Tailings Shift', overrides: { tailings: true, geology: true, startCoins: 150e3, startWorkers: 3, startCrew: [2, 1], startUnlocked: 2 } },
+    { id: 'ramp-works', name: 'Ramp Works', overrides: { ramps: true, conveyor: true, geology: true, startCoins: 200e3, startWorkers: 4, startCrew: [2, 1, 1], startUnlocked: 3 } },
+    { id: 'contract-shift', name: 'Contract Shift', overrides: { contracts: true, processing: true, geology: true, startCoins: 140e3, startWorkers: 3, startCrew: [2, 1], startUnlocked: 2 } },
+    { id: 'stamp-yard', name: 'Stamp Yard', overrides: { stamps: true, ramps: true, geology: true, startCoins: 300e3, startWorkers: 4, startCrew: [2, 1, 1], startUnlocked: 3 } }
   ];
 
   // --------------------------------------------------------------- daily ---

@@ -2,7 +2,7 @@
 // gpu-chrome.mjs; GPU_ADAPTER=software for headless SwiftShader), the loader
 // index.html that `npm run package` writes, past ~/games/tools/
 // engine-web-smoke.mjs's start: at a desktop viewport, a phone and a phone
-// held sideways, by keys — Enter on the focused Play opens the mode cards,
+// held sideways, by keys — Tab from the first-lesson button to Play, Enter opens the mode cards,
 // Tab to Practice, Tab to Miner, Start shift; after the countdown Down
 // selects Layer 1, H hires and Enter assigns the new worker; Escape pauses,
 // the pause menu's Leave shift (by Tab) and its confirmation return to the
@@ -55,7 +55,7 @@ console.log(`# chrome on ${gpu}`);
 let failed = false;
 const dsf = 3; // 1.24.0+ draws DPR 3 on the GPU path again
 const play = [
-  ['shot', 'title'], ['key', 'Enter'], ['shot', 'modes'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['shot', 'practice'],
+  ['shot', 'title'], ['key', 'Tab'], ['key', 'Enter'], ['shot', 'modes'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['shot', 'practice'],
   ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['shot', 'setup'], ['key', 'Tab'], ['key', 'Enter'], ['wait', 3000], ['shot', 'shift'],
   ['key', 'ArrowDown'], ['key', 'KeyH'], ['key', 'Enter'], ['wait', 2000], ['shot', 'hired'],
   ['key', 'Escape'], ['shot', 'paused'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['shot', 'confirm'], ['key', 'Enter'], ['wait', 1500], ['shot', 'left'],

@@ -42,7 +42,7 @@ import { frame } from "starhermit:engine";
 import { primaryPointer, requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { C, R, S, type Content, type Legal, type State } from "./classic.ts";
+import { C, R, S, type Content, type Legal, type ResearchProject, type State } from "./classic.ts";
 import { N, SH, T } from "./i18n.ts";
 import { glyph, type Glyph } from "./glyphs.ts";
 import * as platform from "./platform.ts";
@@ -50,8 +50,8 @@ import * as render from "./render.ts";
 import {
   ACHIEVEMENTS, app, back, blockers, claimActiveFlare, confirm, contentName, dailyContent, describeMine, discardSaved,
   doCommand, doUndo, endRun, fmtTime, foremanCmd, goalText, holdRects, inviteFriend, keyLabel, leaveRun, leaveToTitle,
-  lessonBanner, lessonToContent, loadBoard, nameText, objectiveText, onLayerPicked, openSettings, openSetup, pauseGame, practiceContent,
-  profile, restartRun, resultsHeadline, resumeGame, resumeSaved, setDisplayName, settings, sfx, show, signIn, startRun, wipeProfile,
+  lessonBanner, lessonToContent, loadBoard, nameText, objectiveText, onLayerPicked, openConveyor, openGeology, openResearch, openSettings, openSetup, openTailings, openRamps, openContracts, openStamps, openWasher, pauseGame, practiceContent,
+  profile, restartRun, resultsHeadline, resultsWon, resumeGame, resumeSaved, setDisplayName, settings, sfx, show, signIn, startRun, wipeProfile,
   type SetupMode,
 } from "./main.ts";
 import { tok } from "./style.ts";
@@ -107,6 +107,11 @@ function para(text: string, width: number, cls = "body", id?: string, center = f
 }
 /** A key/value row (.kv): the key at the start, the bold value at the end. */
 function kv(id: string, k: string, v: string, w: number): void {
+  // A value too long to sit beside its key goes on its own line.
+  if (textWidth(v, "kv-v") > w * 0.6) {
+    ui.column(id, () => { para(k, w, "kv-k"); para(v, w, "kv-v"); }, { style: "kv", width: w, spacing: 0 });
+    return;
+  }
   ui.row(id, () => {
     para(k, Math.max(40, w - textWidth(v, "kv-v") - 10), "kv-k");
     ui.spacer();
@@ -118,14 +123,15 @@ function starsText(n: number): string { return "★".repeat(n) + "☆".repeat(Ma
 function art(id: string, path: string, w: number, h: number): void {
   ui.id(id).widget("", {
     role: "none", size: { width: w, height: h },
-    draw: (r, s) => draw.box(r.x, r.y, r.width, r.height, { background: [{ image: path, size: "cover" }, "#000000"], radius: 10 * s.scale, border: { width: 1, color: tok("line") } }),
+    draw: (r, s) => draw.box(r.x, r.y, r.width, r.height, { background: [{ image: path, size: "cover" }, "#13202b"], radius: 10 * s.scale, border: { width: 1, color: tok("line") } }),
   });
 }
 
 // ------------------------------------------------------------------ the frame
 function drawScreensImmediate(): void {
   const L = layoutNow();
-  if (app.screen === "play" && app.run) playHud(L);
+  let trayHeight = 0;
+  if (app.screen === "play" && app.run) trayHeight = playHud(L);
   else {
     render.setView(0, 0, frame().width, frame().height, frame().width, frame().height);
     switch (app.screen) {
@@ -142,7 +148,7 @@ function drawScreensImmediate(): void {
     }
   }
   modal(L);
-  captions(L);
+  captions(L, trayHeight);
   if (app.focusNext) {
     const age = frame().frame - app.openedFrame;
     if (age >= 1) ui.setFocus(app.focusNext);
@@ -182,7 +188,7 @@ function titleScreen(L: Layout): void {
   const p = profile();
   page("title", L, 480, (w) => {
     // Short windows keep the menu in view: the key art shrinks first.
-    if (!L.shortLand) art("title-art", "assets/key-art.webp", w, Math.min(190, w * 0.46, Math.max(80, L.lh - 470)));
+    if (!L.shortLand) art("title-art", "assets/key-art.webp", w, Math.min(190, w * 0.46, Math.max(80, L.lh - 530)));
     ui.row("logo", () => {
       ui.style(__l10nStyle("logo-a")).label("DEEP");
       ui.style(__l10nStyle("logo-b")).label("WORKS");
@@ -202,8 +208,11 @@ function titleScreen(L: Layout): void {
     const s = Math.floor(ms / 1000);
     const countdown = T("(new in {h}h {m}m)", { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) });
     const done = Object.keys(p.journey).length;
+    // A newcomer gets one tap into the mine; the mode cards stay behind Play.
+    const fresh = !saved && !done && !p.stats.runsPlayed && !Object.keys(p.lessons).length;
     ui.column("title-buttons", () => {
-      button({ id: "btn-play", text: T("Play"), style: ["btn", "btn-primary", "btn-big"], act: () => show("modes", "mode-learn") }, w);
+      if (fresh) button({ id: "btn-first-lesson", text: T("Start the first lesson"), style: ["btn", "btn-primary", "btn-big"], act: () => startRun(lessonToContent(C.LESSONS[0]!), "learn") }, w);
+      button({ id: "btn-play", text: T("Play"), style: fresh ? ["btn", "btn-ghost"] : ["btn", "btn-primary", "btn-big"], act: () => show("modes", "mode-learn") }, w);
       sub("btn-daily", T("Daily Vein"), countdown, w, () => openSetup("daily"));
       sub("btn-journey", T("Journey"), done ? `(${done}/${C.JOURNEY.length})` : "", w, () => show("journey", "jnode-1"));
       button({ id: "btn-profile", text: T("Profile"), style: ["btn", "btn-ghost"], act: () => show("profile") }, w);
@@ -300,6 +309,15 @@ function practiceDesc(id: string): string {
     miner: N("The standard ruleset, from scratch."),
     foreman: N("Tighter: pricier labour and unlocks, weaker lift."),
     overseer: N("Brutal: minimal crew, expensive everything, six sealed seams."),
+    "deep-survey": N("Survey sealed seams, dig richer pockets, and adapt your shafts to the ground."),
+    "ore-processing": N("Build a washer to earn more from each lift load."),
+    pipeworks: N("Feed the washer through a pipe. Boost pressure for speed, then ease off before it bursts."),
+    "conveyor-run": N("Run a belt on one seam while the lift hauls the rest. Compare routes as your crew grows."),
+    "research-shift": N("Move workers to the bench to unlock better equipment or deeper seams."),
+    "tailings-shift": N("Mining makes tailings. Build dumps and a filter before the pile slows your crew."),
+    "ramp-works": N("Dig ramps for faster hauling. Fill the pits that open and stop a seam or the belt."),
+    "contract-shift": N("Surface buyers ask for washed ore by a deadline and pay a bonus. Accept, deliver, repeat."),
+    "stamp-yard": N("Save one seam's shaft and ramp fit-out and stamp it onto another seam at a discount."),
   };
   return d[id] ? T(d[id]!) : "";
 }
@@ -307,6 +325,7 @@ function setupShell(w: number, title: string, entry: Content, mode: SetupMode, e
   heading(title, w, "h2", "setup-h");
   const rs = R.mergeRuleset(entry.overrides || {});
   ui.column("setup-info", () => {
+    if (entry.lesson) return; // a lesson only needs its one-line aim
     kv("kv-seams", T("Seams"), String(rs.layerCount), w);
     kv("kv-goal", T("Goal"), goalText(entry.goals), w);
     kv("kv-limit", T("Time limit"), entry.limits && entry.limits.timeSec ? fmtTime(entry.limits.timeSec) : T("none"), w);
@@ -576,11 +595,25 @@ function resultsScreen(L: Layout): void {
   const d = app.results;
   if (!d) { show("title"); return; }
   page("results", L, 640, (w) => {
-    const won = d.won && d.reason !== "player-ended";
+    const won = resultsWon(d);
     if (!L.shortLand) art("result-art", won ? "assets/shift-complete.webp" : "assets/shift-over.webp", w, Math.min(150, w * 0.36));
     heading(resultsHeadline(d), w, won ? "result-win" : "result-lose", "results-headline");
     para(contentName(d.content), w, "dim");
     if (d.stars) ui.style(__l10nStyle("stars-big")).id("results-stars").label(starsText(d.stars));
+    const buttons = (): void => {
+      const btns: Btn[] = [];
+      if (d.nextContent) btns.push({ id: "", text: T("Next: {name}", { name: T(d.nextContent.name) }), style: ["btn", "btn-primary"], act: () => startRun(d.nextContent!, d.nextContent!.lesson ? "learn" : d.nextContent!.n ? "journey" : d.mode) });
+      btns.push({ id: "", text: T("Retry"), style: d.nextContent ? ["btn", "btn-ghost"] : ["btn", "btn-primary"], act: () => startRun(d.content, d.mode) });
+      btns.push({ id: "", text: T("Shift select"), style: ["btn", "btn-ghost"], act: leaveToTitle });
+      btns.forEach((b, i) => { b.id = `btn-results-${i}`; });
+      flow("results-row", btns, w);
+    };
+    // A lesson is not a score: what was learned, then straight on.
+    if (d.lessonDone) {
+      if (d.achievements.length) para(T("Achievement unlocked: {name}", { name: d.achievements.map((n) => T(n)).join(", ") }), w, "body", "results-ach");
+      buttons();
+      return;
+    }
     ui.style(__l10nStyle("score-big")).id("results-score").label(R.formatCoins(d.score.total));
     para(T("final score"), w, "dim");
     heading(T("Score breakdown"), w, "h3");
@@ -599,18 +632,13 @@ function resultsScreen(L: Layout): void {
       para(!r ? SH("leaderboardPosting") : !r.posted ? SH("leaderboardNotPosted")
         : r.rank ? SH("leaderboardRank", { rank: r.rank }) : SH("leaderboardPosted"), w, "dim", "results-lb");
     }
-    const btns: Btn[] = [];
-    if (d.nextContent) btns.push({ id: "", text: T("Next: {name}", { name: T(d.nextContent.name) }), style: ["btn", "btn-primary"], act: () => startRun(d.nextContent!, d.mode) });
-    btns.push({ id: "", text: T("Retry"), style: d.nextContent ? ["btn", "btn-ghost"] : ["btn", "btn-primary"], act: () => startRun(d.content, d.mode) });
-    btns.push({ id: "", text: T("Shift select"), style: ["btn", "btn-ghost"], act: leaveToTitle });
-    btns.forEach((b, i) => { b.id = `btn-results-${i}`; });
-    flow("results-row", btns, w);
+    buttons();
   });
 }
 
 // ------------------------------------------------------------------ the play HUD
-function findLegal(legal: Legal[], type: string, layer?: number): Legal {
-  return legal.find((a) => a.type === type && (layer === undefined || a.layer === layer)) ?? { type, enabled: false, reason: "unavailable" };
+function findLegal(legal: Legal[], type: string, layer?: number, pocket?: number): Legal {
+  return legal.find((a) => a.type === type && (layer === undefined || a.layer === layer) && (pocket === undefined || a.pocket === pocket)) ?? { type, enabled: false, reason: "unavailable" };
 }
 function reasonText(reason: string | undefined): string {
   const map: Record<string, string> = {};
@@ -623,13 +651,26 @@ function reasonText(reason: string | undefined): string {
   map[R.REASONS.NO_FLARE!] = N("No active flare.");
   map[R.REASONS.MECHANIC_DISABLED!] = N("Not available in this ruleset.");
   map[R.REASONS.ALREADY_OWNED!] = N("Already owned.");
+  map[R.REASONS.NO_PIT!] = N("No pit there.");
+  map[R.REASONS.NO_OFFER!] = N("No offer to accept.");
+  map[R.REASONS.CONTRACT_BUSY!] = N("A contract is already running.");
+  map[R.REASONS.NO_STAMP!] = N("Save a stamp first.");
+  map[R.REASONS.STAMP_BLOCKED!] = N("A pit blocks that space.");
+  map[R.REASONS.NOTHING_TO_STAMP!] = N("That seam already matches the stamp.");
+  map[R.REASONS.ALREADY_SURVEYED!] = N("This layer has already been surveyed.");
+  map[R.REASONS.NOT_NEXT_LAYER!] = N("Survey the next sealed layer before opening it.");
+  map[R.REASONS.POCKET_UNREACHABLE!] = N("Dig the pocket directly in front first.");
+  map[R.REASONS.ACTIVE_POCKET!] = N("Workers are already mining this pocket.");
+  map[R.REASONS.SAME_BELT_ROUTE!] = N("Already routed here.");
+  map[R.REASONS.RESEARCH_REQUIRED!] = N("Complete the project at the research bench first.");
+  map[R.REASONS.RESEARCH_FULL!] = N("The research bench is full.");
   const k = map[reason ?? ""];
   return k ? T(k) : reason ?? "";
 }
 /** js/ui.js actionButton: the label, its cost (red while unaffordable), disabled with the reason as a tooltip. */
-function actionButton(id: string, label: string, cost: number | null, legal: Legal, width: number, act: () => void, hold = false, compact = false): void {
+function actionButton(id: string, label: string, cost: number | string | null, legal: Legal, width: number, act: () => void, hold = false, compact = false): void {
   const cant = !legal.enabled && legal.reason === R.REASONS.INSUFFICIENT_FUNDS;
-  const costText = cost != null ? R.formatCoins(cost) : "";
+  const costText = typeof cost === "number" ? R.formatCoins(cost) : cost ?? "";
   // .btn padding 18 px a side and its border; the phone tray's buttons pad 6 px.
   const inner = Math.max(20, width - (compact ? 14 : 40));
   const both = textWidth(label, "body") + (costText ? 8 + textWidth(costText, "cost") : 0);
@@ -637,7 +678,8 @@ function actionButton(id: string, label: string, cost: number | null, legal: Leg
     disabled: !legal.enabled,
     content: () => {
       // The face dims with the button (.btn:disabled { opacity: 0.45 }).
-      const dim = legal.enabled ? {} : { opacity: 0.45 };
+      // A purchase that would add no income right now is dimmed too (still allowed).
+      const dim = legal.enabled && !costText.endsWith("+0.0/s") ? {} : { opacity: 0.45 };
       const cost = (): void => { if (costText) ui.style(__l10nStyle(cant ? "cost-cant" : "cost"), __l10nStyle(dim)).label(costText); };
       if (both <= inner) ui.row(`${id}-line`, () => { ui.style(__l10nStyle("body"), __l10nStyle(dim)).label(label); cost(); }, { spacing: 8, align: "center" });
       else {
@@ -660,7 +702,7 @@ function bottleneckHint(st: State): string {
   if (st.workers.idle > 0) return st.workers.idle > 1 ? T("{n} idle workers — assign them to a seam.", { n: st.workers.idle }) : T("1 idle worker — assign them to a seam.");
   if (st.flare.active) return T("A seam is flaring on Layer {n} — claim it!", { n: st.flare.active.layer + 1 });
   const next = R.nextLockedLayer(st);
-  if (next >= 0 && st.coins >= R.unlockCost(st)) return T("You can afford to open Layer {n}.", { n: next + 1 });
+  if (next >= 0 && R.researchUnlocked(st, "depth") && st.coins >= R.unlockCost(st)) return T("You can afford to open Layer {n}.", { n: next + 1 });
   return T("Watch the gauges; upgrade whatever lags.");
 }
 function goalFraction(st: State): number | null {
@@ -687,16 +729,69 @@ function leftRail(st: State, w: number): void {
   if (st.ruleset.parSec) kv("sr-par", T("Par"), fmtTime(st.ruleset.parSec), w);
   para(bottleneckHint(st), w, "dim", "bottleneck-hint");
 }
+function washerButton(st: State, id: string, w: number): void {
+  const broken = Boolean(st.processing?.pipe?.broken);
+  button({ id, text: (broken ? "⚠ " : "") + T("Washer"), selected: broken, act: openWasher }, w);
+}
+function tailingsButton(st: State, id: string, w: number): void {
+  const slowed = R.crewPace(st) < 100;
+  button({ id, text: (slowed ? "⚠ " : "") + T("Tailings"), selected: slowed, act: openTailings }, w);
+}
+/** Income per second; small rates keep a decimal so a slow mine never reads 0. */
+function incomeText(st: State): string {
+  const rate = R.incomeRate(st);
+  return rate % R.COIN_SCALE && rate < 10 * R.COIN_SCALE ? R.formatOre(rate) : R.formatCoins(rate);
+}
+/** An upgrade's price and what it adds. */
+function costGain(st: State, cost: number, type: string, layer?: number): string {
+  const gain = R.upgradeGain(st, type, layer);
+  const price = R.formatCoins(cost);
+  return price + " · +" + R.formatOre(gain) + "/s";
+}
+/** The purchase on offer that adds the most income per credit, or null when none adds any. */
+function bestBuy(st: State, sel: number | null): string | null {
+  // An idle worker with a free seam beats paying for another one.
+  const idleSlot = st.workers.idle > 0 && R.legalActions(st).some((a) => a.type === "assign" && a.enabled);
+  const buys: [string, number][] = idleSlot ? [] : [["hire", R.hireCost(st)]];
+  if (st.ruleset.mechanics.lift) buys.push(["upgrade_lift_cap", R.liftCapCost(st)], ["upgrade_lift_speed", R.liftSpeedCost(st)]);
+  if (st.ruleset.mechanics.shaftUpgrades && sel !== null && st.layers[sel]?.unlocked) buys.push(["upgrade_shaft", R.shaftCost(st, sel)]);
+  let best: string | null = null, score = 0;
+  for (const [type, cost] of buys) {
+    const value = R.upgradeGain(st, type, sel ?? undefined) / cost;
+    if (value > score) { score = value; best = type; }
+  }
+  return best;
+}
+const mark = (best: string | null, type: string, label: string): string => (best === type ? "▲ " : "") + label;
+function rampsButton(st: State, id: string, w: number): void {
+  const pit = Boolean(st.ramps?.pit.some(Boolean));
+  button({ id, text: (pit ? "⚠ " : "") + T("Ramps"), selected: pit, act: openRamps }, w);
+}
+function contractsButton(st: State, id: string, w: number): void {
+  const offer = Boolean(st.contracts?.offer);
+  button({ id, text: (offer ? "⚠ " : "") + T("Contracts"), selected: offer, act: openContracts }, w);
+}
+function yardButtons(st: State, prefix: string, w: number): void {
+  if (st.ramps) rampsButton(st, prefix + "-ramps", w);
+  if (st.stamps) button({ id: prefix + "-stamps", text: T("Stamps"), act: openStamps }, w);
+  if (st.contracts) contractsButton(st, prefix + "-contracts", w);
+}
 function rightRail(st: State, w: number): void {
   const legal = R.legalActions(st);
   const sel = app.selectedLayer;
   para(T("Foreman's Panel"), w, "rail-title");
+  if (st.ruleset.geology) button({ id: "act-geology", text: T("Geology"), act: openGeology }, w);
+  if (st.research) button({ id: "act-research", text: T("Research bench"), act: openResearch }, w);
+  if (st.waste) tailingsButton(st, "act-tailings", w);
+  yardButtons(st, "act", w);
+  if (st.processing && R.researchUnlocked(st, "washer")) washerButton(st, "act-washer", w);
+  if (st.conveyor && R.researchUnlocked(st, "conveyor")) button({ id: "act-conveyor", text: T("Conveyor"), act: openConveyor }, w);
   ui.column("rail-rule-r", () => undefined, { style: "rail-rule", width: w });
   const half = (w - 6) / 2;
   if (sel !== null && st.layers[sel] && st.layers[sel]!.unlocked) {
     const L = st.layers[sel]!;
     para(T("Layer {n}", { n: sel + 1 }), w, "h3-accent", "panel-layer");
-    kv("fp-crew", T("Crew"), L.workers + " / " + st.ruleset.workerCapPerLayer, w);
+    kv("fp-crew", T("Crew"), L.workers + " / " + R.workerCap(st, sel), w);
     kv("fp-rate", T("Rate"), R.formatRate(R.layerRate(st, sel)), w);
     const cap = R.binCapMilli(st, sel);
     kv("fp-bin", T("Bin"), Math.floor((L.milliOre * 100) / cap) + "%" + (R.isBlocked(st, sel) ? " — " + T("BLOCKED") : ""), w);
@@ -705,17 +800,17 @@ function rightRail(st: State, w: number): void {
       actionButton("act-assign", T("+ Assign"), null, findLegal(legal, "assign", sel), half, () => doCommand({ type: "assign", layer: sel }), true);
       actionButton("act-recall", T("− Recall"), null, findLegal(legal, "unassign", sel), half, () => doCommand({ type: "unassign", layer: sel }));
     }, { spacing: 6 });
-    actionButton("act-shaft", T("Upgrade shaft"), R.shaftCost(st, sel), findLegal(legal, "upgrade_shaft", sel), w, () => doCommand({ type: "upgrade_shaft", layer: sel }));
+    actionButton("act-shaft", mark(bestBuy(st, sel), "upgrade_shaft", T("Upgrade shaft")), costGain(st, R.shaftCost(st, sel), "upgrade_shaft", sel), findLegal(legal, "upgrade_shaft", sel), w, () => doCommand({ type: "upgrade_shaft", layer: sel }));
     if (st.flare.active && st.flare.active.layer === sel) {
       const f = st.flare.active;
       actionButton("act-claim", T("✦ Claim flare"), null, findLegal(legal, "claim_flare", sel), w, () => doCommand({ type: "claim_flare", layer: sel, id: f.id }));
     }
   } else para(T("Tap a layer in the mine to crew and upgrade it."), w, "dim");
   para(T("Mine-wide"), w, "h3-accent");
-  actionButton("act-hire", T("Hire worker"), R.hireCost(st), findLegal(legal, "hire"), w, () => doCommand({ type: "hire" }));
+  actionButton("act-hire", mark(bestBuy(st, sel), "hire", T("Hire worker")), costGain(st, R.hireCost(st), "hire"), findLegal(legal, "hire"), w, () => doCommand({ type: "hire" }));
   // The rail is too narrow for both lift buttons in a row: they wrap (flex-wrap), each a row wide.
-  actionButton("act-liftcap", T("Lift capacity"), R.liftCapCost(st), findLegal(legal, "upgrade_lift_cap"), w, () => doCommand({ type: "upgrade_lift_cap" }));
-  actionButton("act-liftspeed", T("Lift speed"), R.liftSpeedCost(st), findLegal(legal, "upgrade_lift_speed"), w, () => doCommand({ type: "upgrade_lift_speed" }));
+  actionButton("act-liftcap", mark(bestBuy(st, sel), "upgrade_lift_cap", T("Lift capacity")), costGain(st, R.liftCapCost(st), "upgrade_lift_cap"), findLegal(legal, "upgrade_lift_cap"), w, () => doCommand({ type: "upgrade_lift_cap" }));
+  actionButton("act-liftspeed", mark(bestBuy(st, sel), "upgrade_lift_speed", T("Lift speed")), costGain(st, R.liftSpeedCost(st), "upgrade_lift_speed"), findLegal(legal, "upgrade_lift_speed"), w, () => doCommand({ type: "upgrade_lift_speed" }));
   const nextIdx = R.nextLockedLayer(st);
   if (nextIdx >= 0) actionButton("act-unlock", T("Open Layer {n}", { n: nextIdx + 1 }), R.unlockCost(st), findLegal(legal, "unlock_layer"), w, () => doCommand({ type: "unlock_layer" }));
   if (st.ruleset.mechanics.foreman) {
@@ -727,12 +822,18 @@ function rightRail(st: State, w: number): void {
 function tray(st: State, L: Layout): number {
   const legal = R.legalActions(st);
   const sel = app.selectedLayer;
-  const items: { id: string; label: string; cost: number | null; legal: Legal; act: () => void; hold?: boolean }[] = [];
+  const items: { id: string; label: string; cost: number | string | null; legal: Legal; act: () => void; hold?: boolean }[] = [];
+  const best = bestBuy(st, sel);
   if (sel !== null && st.layers[sel] && st.layers[sel]!.unlocked) {
     items.push({ id: "tray-assign", label: T("+ Assign"), cost: null, legal: findLegal(legal, "assign", sel), act: () => doCommand({ type: "assign", layer: sel }), hold: true });
-    items.push({ id: "tray-shaft", label: T("Shaft"), cost: R.shaftCost(st, sel), legal: findLegal(legal, "upgrade_shaft", sel), act: () => doCommand({ type: "upgrade_shaft", layer: sel }) });
+    items.push({ id: "tray-shaft", label: mark(best, "upgrade_shaft", T("Shaft")), cost: costGain(st, R.shaftCost(st, sel), "upgrade_shaft", sel), legal: findLegal(legal, "upgrade_shaft", sel), act: () => doCommand({ type: "upgrade_shaft", layer: sel }) });
   }
-  items.push({ id: "tray-hire", label: T("Hire"), cost: R.hireCost(st), legal: findLegal(legal, "hire"), act: () => doCommand({ type: "hire" }) });
+  items.push({ id: "tray-hire", label: mark(best, "hire", T("Hire")), cost: costGain(st, R.hireCost(st), "hire"), legal: findLegal(legal, "hire"), act: () => doCommand({ type: "hire" }) });
+  // Both lift upgrades, whenever this shift has them.
+  if (st.ruleset.mechanics.lift) {
+    items.push({ id: "tray-liftcap", label: mark(best, "upgrade_lift_cap", T("Lift")), cost: costGain(st, R.liftCapCost(st), "upgrade_lift_cap"), legal: findLegal(legal, "upgrade_lift_cap"), act: () => doCommand({ type: "upgrade_lift_cap" }) });
+    items.push({ id: "tray-liftspeed", label: mark(best, "upgrade_lift_speed", T("Lift speed")), cost: costGain(st, R.liftSpeedCost(st), "upgrade_lift_speed"), legal: findLegal(legal, "upgrade_lift_speed"), act: () => doCommand({ type: "upgrade_lift_speed" }) });
+  }
   const next = R.nextLockedLayer(st);
   if (next >= 0) items.push({ id: "tray-unlock", label: T("Open L{n}", { n: next + 1 }), cost: R.unlockCost(st), legal: findLegal(legal, "unlock_layer"), act: () => doCommand({ type: "unlock_layer" }) });
   if (st.flare.active) {
@@ -742,9 +843,45 @@ function tray(st: State, L: Layout): number {
   if (settings.leftHanded) items.reverse();
   const gap = 6;
   const inner = L.lw - 20;
-  const bw = (inner - gap * (items.length - 1)) / items.length;
+  // More than three buttons wrap into two rows so labels and gains stay readable.
+  const perRow = items.length > 3 ? Math.ceil(items.length / 2) : items.length;
+  const bw = (inner - gap * (perRow - 1)) / perRow;
   const r = ui.place("tray", { anchor: "bottom-start", x: 0, y: 0 }, () => {
-    ui.row("tray-row", () => { for (const it of items) actionButton(it.id, it.label, it.cost, it.legal, bw, it.act, it.hold, true); }, { style: "tray", width: L.lw, spacing: gap, align: "stretch" });
+    const row = (id: string, list: typeof items) => ui.row(id, () => { for (const it of list) actionButton(it.id, it.label, it.cost, it.legal, bw, it.act, it.hold, true); }, { style: "tray", width: L.lw, spacing: gap, align: "stretch" });
+    const actions = () => {
+      row("tray-row", items.slice(0, perRow));
+      if (items.length > perRow) row("tray-row-2", items.slice(perRow));
+    };
+    if (st.research) ui.column("research-tray", () => {
+      const width = Math.min(280, L.lw - 20);
+      const half = (width - gap) / 2;
+      ui.row("research-facilities", () => {
+        button({ id: "tray-research", text: T("Research bench"), act: openResearch }, half);
+        button({ id: "tray-geology", text: T("Geology"), act: openGeology }, half);
+      }, { spacing: gap });
+      const washer = st.processing && R.researchUnlocked(st, "washer");
+      const belt = st.conveyor && R.researchUnlocked(st, "conveyor");
+      if (washer || belt) ui.row("research-equipment", () => {
+        if (washer) washerButton(st, "tray-washer", half);
+        if (belt) button({ id: "tray-conveyor", text: T("Conveyor"), act: openConveyor }, half);
+      }, { spacing: gap });
+      actions();
+    }, { width: L.lw, align: "center", spacing: 4 });
+    else if (st.ruleset.geology || st.processing || st.conveyor || st.waste || st.ramps || st.contracts) ui.column("survey-tray", () => {
+      const count = Number(Boolean(st.ruleset.geology)) + Number(Boolean(st.processing)) + Number(Boolean(st.conveyor)) + Number(Boolean(st.waste)) +
+        Number(Boolean(st.ramps)) + Number(Boolean(st.stamps)) + Number(Boolean(st.contracts));
+      const width = Math.min(count === 3 ? 320 : 220, L.lw - 20);
+      ui.row("tray-facilities", () => {
+        const buttonW = (width - (count - 1) * gap) / count;
+        if (st.ruleset.geology) button({ id: "tray-geology", text: T("Geology"), act: openGeology }, buttonW);
+        if (st.waste) tailingsButton(st, "tray-tailings", buttonW);
+        yardButtons(st, "tray", buttonW);
+        if (st.processing) washerButton(st, "tray-washer", buttonW);
+        if (st.conveyor) button({ id: "tray-conveyor", text: T("Conveyor"), act: openConveyor }, buttonW);
+      }, { spacing: gap });
+      actions();
+    }, { width: L.lw, align: "center", spacing: 4 });
+    else actions();
   }, { width: L.lw });
   blockers.push(r);
   return r.height / L.sc;
@@ -765,10 +902,10 @@ function topBar(st: State, L: Layout): number {
   const clockW = textWidth(timeText, "res") + 28 + 56 + 10;
   const resources = (): void => {
     resChip("credits", R.formatCoins(st.coins), "res-credits", T("Credits"));
-    resChip("income", T("{n}/s", { n: R.formatCoins(R.incomeRate(st)) }), "res-income", T("Income per second"));
-    resChip("workers", st.workers.idle + "/" + st.workers.total, "res-workers", T("Workers (idle/total)"));
+    resChip("income", T("{n}/s", { n: incomeText(st) }), "res-income", T("Income per second"));
+    resChip("workers", T("{n} idle", { n: st.workers.idle }), "res-workers", T("Workers (idle/total)"));
   };
-  const resW = 3 * 20 + textWidth(R.formatCoins(st.coins) + T("{n}/s", { n: R.formatCoins(R.incomeRate(st)) }) + st.workers.idle + "/" + st.workers.total, "res") + 2 * 12 + 28 + 10;
+  const resW = 3 * 20 + textWidth(R.formatCoins(st.coins) + T("{n}/s", { n: incomeText(st) }) + T("{n} idle", { n: st.workers.idle }), "res") + 2 * 12 + 28 + 10;
   const r = ui.place("hud-top", { anchor: "top-start", x: pad, y: L.shortLand ? 4 : 8 }, () => {
     ui.column("hud-top-col", () => {
       ui.row("hud-top-row", () => {
@@ -779,6 +916,18 @@ function topBar(st: State, L: Layout): number {
             para(obj, objW - 28 - (two ? 0 : textWidth(T("Objective"), "hud-label") + 12), "hud-text", "objective-text");
           }, { spacing: 12, align: "center" });
           if (frac !== null) ui.progress(Math.min(1, frac), objW - 30);
+          // Dig against lift, side by side: the bigger number is waiting on the other.
+          if (st.ruleset.mechanics.lift) {
+            const dig = R.totalExtractionRate(st), haul = R.liftRate(st);
+            para(T("Extraction") + " " + R.formatOre(dig) + (dig > haul ? " > " : " ≤ ") + T("Lift") + " " + R.formatOre(haul), objW - 28, dig > haul ? "h3-accent" : "dim", "flow-line");
+          }
+          // A star shift shows the stars still on offer and the time left to earn them.
+          if (app.mode === "journey" && st.ruleset.parSec) {
+            const par = st.ruleset.parSec, left = st.tick <= par ? par - st.tick : par * 1.5 - st.tick;
+            const stars = st.tick <= par ? "★★★ " + fmtTime(left) : left >= 0 ? "★★☆ " + fmtTime(left) : "★☆☆";
+            const mine = profile().journey[app.content!.id];
+            para(mine ? stars + " · " + T("Best: {score}", { score: fmtTime(mine.bestTick) }) : stars, objW - 28, "dim", "star-pace");
+          }
         }, { style: "hud-cell", width: objW, spacing: 4, justify: "center" });
         if (!two) ui.row("hud-resources", resources, { style: "hud-cell", spacing: 12, align: "center" });
         ui.row("hud-clock", () => {
@@ -820,6 +969,27 @@ function railToggle(side: "left" | "right", L: Layout): void {
     if (!open) app.rails[side === "left" ? "right" : "left"] = false;
   }
 }
+// Sales rise off the lift head as "+N", so income is something you watch arrive.
+const pops: { text: string; at: number }[] = [];
+let popRun: unknown = null, popEarned = 0, popAt = 0;
+function incomePops(st: State, L: Layout): void {
+  const t = frame().time;
+  if (popRun !== app.run) { popRun = app.run; popEarned = st.lifetimeEarned; popAt = t; pops.length = 0; }
+  if (t - popAt >= 1.2) {
+    const gained = st.lifetimeEarned - popEarned;
+    if (gained >= R.COIN_SCALE) { pops.push({ text: "+" + R.formatCoins(gained), at: t }); popEarned = st.lifetimeEarned; }
+    popAt = t;
+  }
+  while (pops.length && t - pops[0]!.at > 1.4) pops.shift();
+  const pos = render.screenPosForLayer(0);
+  if (!pos || ui.preferences().reducedMotion) return;
+  pops.forEach((p, i) => {
+    const age = (t - p.at) / 1.4;
+    ui.place(`pop-${i}`, { anchor: "top-start", x: pos.x / L.sc - L.ox + 36, y: Math.max(0, pos.y / L.sc - L.oy - 28 - age * 44) }, () => {
+      ui.style(__l10nStyle("h3-accent"), __l10nStyle({ opacity: 1 - age * 0.8 })).label(p.text);
+    });
+  });
+}
 function layerLabels(st: State, L: Layout): void {
   const n = st.layers.length;
   const t = frame().time;
@@ -830,14 +1000,15 @@ function layerLabels(st: State, L: Layout): void {
     const blockedL = Ly.unlocked && R.isBlocked(st, i);
     const flare = !!(st.flare.active && st.flare.active.layer === i);
     const sz = lastSize.get(`lbl-${i}`) ?? { w: 64, h: 32 };
-    const x = pos.x / L.sc - L.ox - sz.w / 2, y = pos.y / L.sc - L.oy - sz.h / 2;
+    const x = Math.max(2, Math.min(L.lw - sz.w - 2, pos.x / L.sc - L.ox - sz.w / 2)), y = pos.y / L.sc - L.oy - sz.h / 2;
     if (y < -sz.h || y > L.lh + sz.h) continue;
     const cls = ["layer-label", blockedL ? "layer-blocked" : "", flare ? "layer-flare" : ""].filter(Boolean);
     const pulse = flare && !ui.preferences().reducedMotion ? { opacity: 0.775 + 0.225 * Math.cos(t * Math.PI * 2 / 0.8) } : {};
     const textCls = blockedL ? "label-blocked" : flare ? "label-flare" : "label-text";
     const color = blockedL ? tok("bad") : flare ? tok("warn") : tok("text");
     const name = T("L{n}", { n: i + 1 });
-    const desc = !Ly.unlocked ? T("Layer {n} — sealed", { n: i + 1 }) : T("Layer {n} — crew {crew}, bin {bin}%", { n: i + 1, crew: Ly.workers, bin: Math.floor((Ly.milliOre * 100) / R.binCapMilli(st, i)) }) + (blockedL ? " " + T("BLOCKED") : "") + (flare ? " " + T("FLARE") : "");
+    const onBelt = st.conveyor?.layer === i;
+    const desc = !Ly.unlocked ? T("Layer {n} — sealed", { n: i + 1 }) : T("Layer {n} — crew {crew}, bin {bin}%", { n: i + 1, crew: Ly.workers, bin: Math.floor((Ly.milliOre * 100) / R.binCapMilli(st, i)) }) + (blockedL ? " " + T("BLOCKED") : "") + (flare ? " " + T("FLARE") : "") + (onBelt ? " · " + T("Conveyor") : "");
     const r = ui.place(`lbl-${i}`, { anchor: "top-start", x, y }, () => {
       if (ui.style(...__l10nStyle(cls), __l10nStyle(pulse)).id(`layer-${i + 1}`).button(name, {
         selected: i === app.selectedLayer,
@@ -850,6 +1021,7 @@ function layerLabels(st: State, L: Layout): void {
             ui.style(__l10nStyle(textCls)).label(String(Ly.workers));
             if (blockedL) { glyph("warn", 10, color); ui.style(__l10nStyle(textCls)).label(T("FULL")); }
             if (flare) glyph("flare", 12, color);
+          if (onBelt) ui.style(__l10nStyle("label-text")).label("⇢");
           }
         }, { spacing: 3, align: "center" }),
       })) onLayerPicked(i);
@@ -858,12 +1030,12 @@ function layerLabels(st: State, L: Layout): void {
     blockers.push(r);
   }
 }
-function playHud(L: Layout): void {
+function playHud(L: Layout): number {
   const st = app.run!.state;
   const f = frame();
   const top = topBar(st, L);
-  let bottom = L.lh;
-  if (L.phone) bottom = L.lh - tray(st, L);
+  const trayHeight = L.phone ? tray(st, L) : 0;
+  const bottom = L.lh - trayHeight;
   // The rails: beside the mine when wide; drawers from the toggles otherwise.
   const railTop = top + 8;
   const railBottom = L.phone ? bottom - 8 : L.lh - (L.shortLand ? 8 : 70);
@@ -884,7 +1056,7 @@ function playHud(L: Layout): void {
   if (showL) railPanel("rail-left", swap ? rightX - lw : leftX, drawerTop, lw, drawerH, (w) => leftRail(st, w));
   if (showR) railPanel("rail-right", swap ? leftX : rightX - rw, drawerTop, rw, drawerH, (w) => rightRail(st, w));
   // The lesson card under the top bar (docked left on short landscape screens).
-  const banner = lessonBanner();
+  const banner = !L.wide && (app.rails.left || app.rails.right) ? null : lessonBanner();
   let viewTop = top;
   if (banner) {
     const bw = L.shortLand ? Math.min(L.lw * 0.4, 300) : Math.min(L.lw * 0.92, 520);
@@ -897,13 +1069,16 @@ function playHud(L: Layout): void {
   // The mine framed into the band between the HUD's top and bottom chrome.
   const y0 = (L.oy + viewTop + 6) * L.sc, y1 = (L.oy + bottom - 6) * L.sc;
   render.setView(0, y0, f.width, Math.max(60 * L.sc, y1 - y0), f.width, f.height);
-  if (!app.modal) layerLabels(st, L);
+  // An open drawer owns the mine's side of a narrow window: no labels over it.
+  const drawerOpen = !L.wide && (app.rails.left || app.rails.right);
+  if (!app.modal && !drawerOpen) { layerLabels(st, L); incomePops(st, L); }
   // The 'complete' flash over the view.
   const fa = render.flashAlpha();
   if (fa > 0.01) draw.rect(0, 0, f.width, f.height, `rgba(255,255,255,${fa.toFixed(3)})`, { blend: "add" });
   if (app.countdownLeft > 0) {
     ui.place("countdown", { anchor: "top", y: L.lh * 0.4 - 40 }, () => ui.style(__l10nStyle("countdown")).id("countdown").label(String(Math.ceil(app.countdownLeft / 600))));
   }
+  return trayHeight;
 }
 /** A rail panel of fixed height whose content scrolls when taller (.rail { overflow-y: auto }). */
 function railPanel(id: string, x: number, y: number, w: number, h: number, build: (w: number) => void): void {
@@ -923,19 +1098,319 @@ function railPanel(id: string, x: number, y: number, w: number, h: number, build
 }
 
 // ------------------------------------------------------------------ dialogs
+function geologyPanel(st: State, view: { layer: number }, w: number): void {
+  const i = view.layer, layer = st.layers[i]!, ground = layer.ground;
+  const legal = R.legalActions(st);
+  const panelAction = (type: string, label: string, target: number, width = w): void => {
+    const action = findLegal(legal, type, target);
+    actionButton("geology-" + type, label, action.cost ?? null, action, width, () => {
+      doCommand({ type, layer: target });
+      if (type === "unlock_layer" && st.layers[i]!.unlocked) app.selectedLayer = i;
+    });
+  };
+  const trait = {
+    plain: N("Stable shaft"), wet: N("Wet shaft"), narrow: N("Narrow shaft"), rich: N("Rich shaft"),
+  }[layer.trait ?? "plain"];
+  heading(T("Layer {n}", { n: i + 1 }) + " · " + T(trait), w, "h3");
+  ui.row("geology-navigation", () => {
+    const half = (w - 8) / 2;
+    button({ id: "geology-previous", text: T("Previous layer"), style: ["btn", "btn-small"], disabled: i === 0, act: () => { view.layer--; } }, half);
+    button({ id: "geology-next", text: T("Next layer"), style: ["btn", "btn-small"], disabled: i + 1 >= st.layers.length, act: () => { view.layer++; } }, half);
+  }, { spacing: 8 });
+  if (layer.trait === "wet") para(layer.shaftLevel ? T("Drained. The crew works at full speed.") : T("Water slows extraction. Upgrade the shaft to drain it."), w, "dim");
+  if (layer.trait === "narrow") para(T("The shaft fits {n} workers. Upgrades make room for more.", { n: R.workerCap(st, i) }), w, "dim");
+  if (layer.trait === "rich") para(T("Ore from this shaft sells for 25% more."), w, "dim");
+  if (layer.unlocked) {
+    para(T("Crew") + " " + layer.workers + "/" + R.workerCap(st, i) + " · " + R.formatRate(R.layerRate(st, i)), w, "dim");
+    ui.row("geology-crew", () => {
+      const crewWidth = layer.workers ? (w - 8) / 2 : w;
+      panelAction("assign", T("Assign crew"), i, crewWidth);
+      if (layer.workers) panelAction("unassign", T("− Recall"), i, crewWidth);
+    }, { spacing: 8 });
+  }
+  if (ground) {
+    if (!layer.unlocked && !ground.surveyed) para(T("Survey the sealed layer to locate its rich vein."), w, "dim");
+    if (ground.surveyed) para(T("Rich vein at pocket {n}.", { n: ground.vein + 1 }), w, "body");
+    if (layer.unlocked && ground.active === null) para(T("Dig a front pocket to start mining this layer."), w, "dim");
+    if (ground.active !== null) {
+      const value = R.layerValuePerMilliOre(st, i);
+      para(T("Working pocket {n} · {value} credits per ore", { n: ground.active + 1, value: value.toFixed(2) }), w, "body");
+      if (!layer.workers && !st.workers.idle) {
+        para(T("No idle workers — hire or unassign first."), w, "dim");
+      }
+    }
+    const cols = R.POCKET_COLUMNS, size = (w - 12) / cols;
+    for (let start = 0; start < R.POCKET_COUNT; start += cols) {
+      ui.row(`geology-pockets-${start}`, () => {
+        for (let p = start; p < start + cols; p++) {
+          const pocket = findLegal(legal, "dig_pocket", i, p);
+          const knownVein = p === ground.vein && (ground.surveyed || (ground.dug & (1 << p)) !== 0);
+          const name = knownVein ? T("Vein {n}", { n: p + 1 }) : T("Pocket {n}", { n: p + 1 });
+          actionButton(`geology-pocket-${p + 1}`, ground.active === p ? T("Mining {n}", { n: p + 1 }) : name, pocket.cost || null, pocket, size, () => doCommand({ type: "dig_pocket", layer: i, pocket: p }), false, true);
+        }
+      }, { spacing: 6, width: w });
+    }
+  }
+  if (layer.unlocked) {
+    panelAction("upgrade_shaft", T("Upgrade shaft"), i);
+  } else if (i === R.nextLockedLayer(st)) {
+    if (ground && !ground.surveyed) panelAction("survey_layer", T("Survey Layer {n}", { n: i + 1 }), i);
+    panelAction("unlock_layer", T("Open Layer {n}", { n: i + 1 }), i);
+  }
+}
+
+function pipePanel(st: State, w: number): void {
+  const pipe = st.processing!.pipe!;
+  const action = (type: string, id: string, label: string) => {
+    const legal = findLegal(R.legalActions(st), type);
+    actionButton(id, label, legal.cost ?? null, legal, w, () => doCommand({ type }));
+  };
+  if (!pipe.installed) {
+    para(T("Run a pipe from the pump to supply the washer with water."), w, "body");
+    action("install_pipe", "pipe-install", T("Install pipe"));
+  } else if (pipe.broken) {
+    para(T("Pipe burst. The washer has stopped."), w, "h3-accent");
+    action("repair_pipe", "pipe-repair", T("Repair pipe"));
+  } else {
+    const pressure = [T("Low"), T("Steady"), T("Boost")];
+    const rate = R.washerRate(st);
+    const status = rate > 0 ? T("{rate} ore/s", { rate: R.formatOre(rate) }) : T("Too low to wash");
+    para(T("Water pressure"), w, "h3-accent");
+    flow("pressure-levels", pressure.map((label, i) => {
+      const level = i + 1;
+      return {
+        id: "pipe-pressure-" + level, text: label, selected: pipe.pressure === level,
+        act: () => { if (pipe.pressure !== level) doCommand({ type: "set_pipe_pressure", pressure: level }); },
+      };
+    }), w);
+    kv("pipe-rate", T("Rate"), status, w);
+    const strain = pipe.strainMs / R.PIPE_STRAIN_LIMIT_MS;
+    kv("pipe-strain", T("Pipe strain"), Math.floor(strain * 100) + "%", w);
+    ui.progress(strain, w);
+    const critical = strain >= 0.7 && rate === R.WASHER_RATE;
+    const advice = rate === 0
+      ? T("Select {setting} to start washing.", { setting: T("Steady") })
+      : critical
+        ? T("Select {setting} now to prevent a burst.", { setting: T("Steady") })
+        : T("Boost strains the pipe. Low or Steady lets it recover.");
+    para(advice, w, critical ? "h3-accent" : "dim");
+  }
+}
+
+function washerPanel(st: State, w: number): void {
+  const washer = st.processing!;
+  const rules = washer.pipe
+    ? T("Washed ore sells for {premium}% more. When washing pauses, new loads sell raw.", { premium: R.WASHER_PREMIUM_PERCENT })
+    : T("Washes {rate} ore per second for {premium}% more credits. Ore sells raw when the washer bin is full.", {
+      rate: R.formatOre(R.WASHER_RATE), premium: R.WASHER_PREMIUM_PERCENT,
+    });
+  para(rules, w, "body", "washer-rules");
+  if (washer.washer) {
+    if (washer.pipe) pipePanel(st, w);
+    kv("washer-bin", T("Washer bin"), R.formatOre(washer.milliOre) + " / " + R.formatOre(R.WASHER_CAPACITY), w);
+    kv("washer-sold", T("Washed ore sold"), R.formatOre(washer.washedMilliOre), w);
+  } else {
+    const action = findLegal(R.legalActions(st), "buy_washer");
+    actionButton("washer-build", T("Build washer"), action.cost ?? null, action, w, () => doCommand({ type: "buy_washer" }));
+  }
+}
+
+function conveyorPanel(st: State, w: number): void {
+  const belt = st.conveyor!;
+  const legal = R.legalActions(st);
+  para(T("The belt sells ore from one seam. The lift serves the rest."), w, "body");
+  kv("belt-route", T("Belt route"), belt.layer === null ? T("none") : T("Layer {n}", { n: belt.layer + 1 }), w);
+  kv("belt-rate", T("Belt capacity"), T("{rate} ore/s", { rate: R.formatOre(R.BELT_RATE) }), w);
+  if (belt.built) kv("belt-sold", T("Ore sold by belt"), R.formatOre(belt.soldMilliOre), w);
+  para(T("Estimated total credits per second"), w, "dim");
+  st.layers.forEach((layer, i) => {
+    if (!layer.unlocked) return;
+    const cmd = { type: "route_belt", layer: i };
+    const action = findLegal(legal, cmd.type, i);
+    const label = belt.built ? T("Route Layer {n}", { n: i + 1 }) : T("Build on Layer {n}", { n: i + 1 });
+    const cost = action.cost == null ? null : `${R.formatCoins(action.cost)} ${T("Credits")}`;
+    actionButton(`belt-route-${i}`, label + " · " + R.formatOre(R.incomeRate(st, i)), cost, action, w, () => doCommand(cmd));
+  });
+  if (belt.layer !== null) {
+    button({ id: "belt-pause", text: T("Pause belt"), act: () => doCommand({ type: "pause_belt" }) }, w);
+  }
+}
+
+function tailingsPanel(st: State, w: number): void {
+  const waste = st.waste!;
+  const legal = R.legalActions(st);
+  para(T("Mining makes tailings. Past the safe limit the crew slows. Dumps cart them away and a filter makes fewer."), w, "body", "tailings-rules");
+  const fraction = waste.pile / R.TAILINGS_MAX;
+  kv("tailings-pile", T("Tailings pile"), Math.floor(fraction * 100) + "%", w);
+  ui.progress(fraction, w);
+  kv("tailings-pace", T("Crew pace"), R.crewPace(st) + "%", w);
+  kv("tailings-dumps", T("Dumps"), waste.dumps + " / " + R.DUMP_MAX, w);
+  const dump = findLegal(legal, "build_dump");
+  actionButton("tailings-dump", T("Build dump"), dump.cost ?? null, dump, w, () => doCommand({ type: "build_dump" }));
+  const filter = findLegal(legal, "build_filter");
+  actionButton("tailings-filter", T("Build filter"), filter.cost ?? null, filter, w, () => doCommand({ type: "build_filter" }));
+}
+
+function rampsPanel(st: State, w: number): void {
+  const ramps = st.ramps!;
+  const legal = R.legalActions(st);
+  para(T("A ramp lets trucks reach the seam and raises its output. Pits open on rammed seams and the belt seam, and stop them until filled."), w, "body", "ramps-rules");
+  kv("ramps-next", T("Next pit in"), fmtTime(Math.ceil(ramps.nextPitMs / 1000)), w);
+  st.layers.forEach((layer, i) => {
+    if (!layer.unlocked) return;
+    kv(`ramp-status-${i}`, T("Layer {n}", { n: i + 1 }), ramps.pit[i] ? T("Pit") : ramps.ramp[i] ? T("Ramp") : T("No ramp"), w);
+    if (ramps.pit[i]) {
+      const fill = findLegal(legal, "fill_pit", i);
+      actionButton(`ramp-fill-${i}`, T("Fill pit on Layer {n}", { n: i + 1 }), fill.cost ?? null, fill, w, () => doCommand({ type: "fill_pit", layer: i }));
+    } else if (!ramps.ramp[i]) {
+      const dig = findLegal(legal, "dig_ramp", i);
+      actionButton(`ramp-dig-${i}`, T("Dig ramp on Layer {n}", { n: i + 1 }), dig.cost ?? null, dig, w, () => doCommand({ type: "dig_ramp", layer: i }));
+    }
+  });
+}
+
+function contractsPanel(st: State, w: number): void {
+  const c = st.contracts!;
+  const legal = R.legalActions(st);
+  para(T("A surface buyer wants washed ore by a deadline and pays a bonus above the open sale."), w, "body", "contracts-rules");
+  if (c.active) {
+    const done = Math.min(c.active.qty, st.processing!.washedMilliOre - c.active.base);
+    kv("contract-progress", T("Washed ore"), `${R.formatOre(done)} / ${R.formatOre(c.active.qty)}`, w);
+    ui.progress(done / c.active.qty, w);
+    kv("contract-left", T("Time left"), fmtTime(Math.ceil(c.active.leftMs / 1000)), w);
+    kv("contract-pay", T("Bonus"), R.formatCoins(c.active.pay) + " " + T("Credits"), w);
+  } else if (c.offer) {
+    kv("offer-ore", T("Washed ore wanted"), R.formatOre(c.offer.qty), w);
+    kv("offer-pay", T("Bonus"), R.formatCoins(c.offer.pay) + " " + T("Credits"), w);
+    kv("offer-left", T("Offer ends in"), fmtTime(Math.ceil(c.offer.leftMs / 1000)), w);
+    const accept = findLegal(legal, "accept_contract");
+    actionButton("contract-accept", T("Accept contract"), null, accept, w, () => doCommand({ type: "accept_contract" }));
+  } else {
+    para(T("No offer right now. A buyer calls every so often."), w, "dim", "contract-none");
+  }
+  kv("contracts-done", T("Contracts filled"), String(c.done), w);
+  kv("contracts-failed", T("Contracts missed"), String(c.failed), w);
+  kv("contracts-earned", T("Contract earnings"), R.formatCoins(c.earned), w);
+}
+
+function stampsPanel(st: State, w: number): void {
+  const saved = st.stamps!.saved;
+  const legal = R.legalActions(st);
+  para(T("Save a seam's shaft and ramp fit-out, then stamp it onto another seam for less than buying it by hand. A pit blocks stamping."), w, "body", "stamps-rules");
+  kv("stamp-shaft", T("Stamp shaft level"), saved ? String(saved.shaft) : T("none"), w);
+  kv("stamp-ramp", T("Stamp ramp"), saved ? (saved.ramp ? T("Yes") : T("No")) : T("none"), w);
+  st.layers.forEach((layer, i) => {
+    if (!layer.unlocked) return;
+    const save = findLegal(legal, "save_stamp", i);
+    actionButton(`stamp-save-${i}`, T("Save stamp from Layer {n}", { n: i + 1 }), null, save, w, () => doCommand({ type: "save_stamp", layer: i }));
+    const put = findLegal(legal, "stamp_layer", i);
+    actionButton(`stamp-put-${i}`, T("Stamp onto Layer {n}", { n: i + 1 }), put.cost ?? null, put, w, () => doCommand({ type: "stamp_layer", layer: i }));
+  });
+}
+
+function researchPanel(st: State, w: number): void {
+  const bench = st.research!;
+  const legal = R.legalActions(st);
+  const projects: ResearchProject[] = ["washer", "conveyor", "depth"];
+  const names = { washer: T("Washer"), conveyor: T("Conveyor"), depth: T("Deeper shafts") };
+  if (bench.crew.length === 0) {
+    para(T("Choose a project, then move workers to the bench. They return when it finishes."), w, "body");
+  }
+  flow("bench-projects", projects.map((project) => {
+    const complete = R.researchUnlocked(st, project);
+    const selected = bench.project === project;
+    return { id: "research-project-" + project, text: (complete ? "✓ " : "") + names[project],
+      selected, disabled: complete, act: () => { if (!selected) doCommand({ type: "choose_research", project }); } };
+  }), w);
+  kv("research-crew", T("Crew at bench"), bench.crew.length + " / " + R.RESEARCH_SEATS, w);
+  if (bench.project === null) return;
+  const work = bench.workMs[bench.project];
+  const required = R.RESEARCH_PROJECTS[bench.project];
+  const fraction = work / required;
+  kv("research-progress", T("Progress"), Math.floor(fraction * 100) + "%", w);
+  ui.progress(fraction, w);
+  if (bench.crew.length > 0) {
+    const seconds = Math.ceil((required - work) / (1000 * bench.crew.length));
+    kv("research-time", T("Time left"), fmtTime(seconds), w);
+  }
+  const available = legal.filter((action) => action.type === "staff_research" && action.enabled);
+  if (available.length > 0) {
+    flow("bench-staff", available.map((action) => ({
+      id: "research-source-" + (action.layer ?? "idle"),
+      text: action.layer === undefined ? T("Assign idle worker") : T("From Layer {n}", { n: action.layer + 1 }),
+      act: () => doCommand({ type: "staff_research", layer: action.layer }),
+    })), w);
+  }
+  if (bench.crew.length > 0) {
+    button({ id: "research-recall", text: T("Recall researcher"), act: () => doCommand({ type: "recall_research" }) }, w);
+  }
+}
+
 function modal(L: Layout): void {
   const m = app.modal;
   if (!m) return;
   const w = Math.min(480, L.lw - 32) - 44;
   const fresh = frame().frame === app.modalFrame;
-  const open = ui.dialog(m.kind === "away" ? T("While you were away") : m.text, "", true, () => {
+  const titles = { away: T("While you were away"), geology: T("Geology"), washer: T("Ore washer"), conveyor: T("Conveyor"), research: T("Research bench"), tailings: T("Tailings"), ramps: T("Ramps and pits"), contracts: T("Surface contracts"), stamps: T("Layout stamps") };
+  const title = m.kind === "confirm" ? m.text : titles[m.kind];
+  const open = ui.dialog(title, "", true, () => {
     ui.column("modal-col", () => {
-      if (m.kind === "away") {
+      if (m.kind === "geology" && app.run) {
+        const state = app.run.state;
+        ui.scrollArea("geology-scroll", { width: w + 12, height: Math.min(470, L.lh * 0.62) }, () => {
+          ui.column("geology-panel", () => geologyPanel(state, m, w), { spacing: 8, width: w });
+        });
+        button({ id: "btn-geology-close", text: T("Back to mine"), act: () => { app.modal = null; }, back: true }, w);
+      } else if (m.kind === "washer" && app.run?.state.processing) {
+        const state = app.run.state;
+        if (state.processing?.pipe) {
+          ui.scrollArea("washer-scroll", { width: w + 12, height: Math.min(340, L.lh * 0.59) }, () => {
+            ui.column("washer-panel", () => washerPanel(state, w), { spacing: 8, width: w });
+          });
+        } else washerPanel(state, w);
+        button({ id: "btn-washer-close", text: T("Back to mine"), act: () => { app.modal = null; }, back: true }, w);
+      } else if (m.kind === "conveyor" && app.run?.state.conveyor) {
+        const state = app.run.state;
+        ui.scrollArea("belt-scroll", { width: w + 12, height: Math.min(370, L.lh * 0.62) }, () => {
+          ui.column("belt-panel", () => conveyorPanel(state, w), { spacing: 8, width: w });
+        });
+        button({ id: "btn-belt-close", text: T("Back to mine"), act: () => { app.modal = null; }, back: true }, w);
+      } else if (m.kind === "tailings" && app.run?.state.waste) {
+        const state = app.run.state;
+        ui.scrollArea("tailings-scroll", { width: w + 12, height: Math.min(370, L.lh * 0.62) }, () => {
+          ui.column("tailings-panel", () => tailingsPanel(state, w), { spacing: 8, width: w });
+        });
+        button({ id: "btn-tailings-close", text: T("Back to mine"), act: () => { app.modal = null; }, back: true }, w);
+      } else if (m.kind === "ramps" && app.run?.state.ramps) {
+        const state = app.run.state;
+        ui.scrollArea("ramps-scroll", { width: w + 12, height: Math.min(370, L.lh * 0.62) }, () => {
+          ui.column("ramps-panel", () => rampsPanel(state, w), { spacing: 8, width: w });
+        });
+        button({ id: "btn-ramps-close", text: T("Back to mine"), act: () => { app.modal = null; }, back: true }, w);
+      } else if (m.kind === "contracts" && app.run?.state.contracts) {
+        const state = app.run.state;
+        ui.scrollArea("contracts-scroll", { width: w + 12, height: Math.min(370, L.lh * 0.62) }, () => {
+          ui.column("contracts-panel", () => contractsPanel(state, w), { spacing: 8, width: w });
+        });
+        button({ id: "btn-contracts-close", text: T("Back to mine"), act: () => { app.modal = null; }, back: true }, w);
+      } else if (m.kind === "stamps" && app.run?.state.stamps) {
+        const state = app.run.state;
+        ui.scrollArea("stamps-scroll", { width: w + 12, height: Math.min(370, L.lh * 0.62) }, () => {
+          ui.column("stamps-panel", () => stampsPanel(state, w), { spacing: 8, width: w });
+        });
+        button({ id: "btn-stamps-close", text: T("Back to mine"), act: () => { app.modal = null; }, back: true }, w);
+      } else if (m.kind === "research" && app.run?.state.research) {
+        const state = app.run.state;
+        ui.scrollArea("bench-scroll", { width: w + 12, height: Math.min(350, L.lh * 0.62) }, () => {
+          ui.column("bench-panel", () => researchPanel(state, w), { spacing: 8, width: w });
+        });
+        button({ id: "btn-research-close", text: T("Back to mine"), act: () => { app.modal = null; }, back: true }, w);
+      } else if (m.kind === "away") {
         if (!L.shortLand) art("away-art", "assets/crew-at-night.webp", w, Math.min(150, w * 0.36));
         para(T("While you were away"), w, "h3", "away-h");
         para(m.text, w, "body", "away-text");
         flow("away-row", [{ id: "btn-away-ok", text: T("Back to work"), style: ["btn", "btn-primary"], act: () => { app.modal = null; } }], w);
-      } else {
+      } else if (m.kind === "confirm") {
         para(m.text, w, "body", "confirm-text");
         flow("confirm-row", [
           { id: "btn-confirm", text: T("Confirm"), style: ["btn", "btn-primary"], act: () => { app.modal = null; m.yes(); } },
@@ -944,17 +1419,19 @@ function modal(L: Layout): void {
       }
     }, { spacing: 12, width: w });
   });
-  if (fresh) ui.setFocus(m.kind === "away" ? "btn-away-ok" : "btn-confirm");
+  if (fresh) {
+    const closeIds = { away: "btn-away-ok", geology: "btn-geology-close", washer: "btn-washer-close", conveyor: "btn-belt-close", research: "btn-research-close", tailings: "btn-tailings-close", ramps: "btn-ramps-close", contracts: "btn-contracts-close", stamps: "btn-stamps-close", confirm: "btn-confirm" };
+    ui.setFocus(closeIds[m.kind]);
+  }
   // The Escape (or East) that opened it must not close it the same frame.
   if (!open && !fresh && app.modal === m) app.modal = null;
 }
 
 // ------------------------------------------------------------------ captions
-function captions(L: Layout): void {
-  const play = app.screen === "play" && !!app.run;
+function captions(L: Layout, trayHeight: number): void {
   if (app.caption && settings.captions) {
     const text = app.caption.text;
-    ui.place("captions", { anchor: "bottom", y: L.phone && play ? 70 : 8 }, () => para(text, Math.min(L.lw - 40, 520), "captions", "caption-text", true));
+    ui.place("captions", { anchor: "bottom", y: trayHeight + 8 }, () => para(text, Math.min(L.lw - 40, 520), "captions", "caption-text", true));
   }
 }
 

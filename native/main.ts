@@ -40,11 +40,19 @@ export type Screen = "title" | "modes" | "setup" | "journey" | "boards" | "help"
 export type SetupMode = "learn" | "learn-go" | "daily" | "practice" | "practice-go" | "challenge" | "challenge-go" | "journey-go";
 export interface ResultsData {
   run: Run; content: Content; mode: string; won: boolean; reason: string; score: ScoreInfo; stars: number; newBest: boolean;
-  achievements: string[]; nextContent: Content | null;
+  achievements: string[]; nextContent: Content | null; lessonDone: boolean;
   leaderboard: { result: { posted: boolean; rank: number | null } | null } | null;
 }
 export type Modal =
   | { kind: "confirm"; text: string; yes: () => void }
+  | { kind: "geology"; layer: number }
+  | { kind: "washer" }
+  | { kind: "conveyor" }
+  | { kind: "research" }
+  | { kind: "tailings" }
+  | { kind: "ramps" }
+  | { kind: "contracts" }
+  | { kind: "stamps" }
   | { kind: "away"; text: string };
 
 const STEP_MS = 1000 / 60;
@@ -179,6 +187,7 @@ export function startRun(content: Content, modeIn: string): void {
   app.mode = modeIn === "learn-go" ? "learn" : modeIn.replace(/-go$/, "");
   app.lesson = content.lesson ?? null;
   app.lessonStepIdx = 0;
+  lessonDid.length = 0;
   app.run = S.createRun(content, app.mode, { buildState: C.buildState });
   // Timing assistance (accessibility): longer flare claim windows. Casual
   // shifts only — the ranked daily must replay bit-identically server-side.
@@ -257,11 +266,18 @@ export function doCommand(cmd: Cmd): void {
     assign: "assign", unassign: "unassign", hire: "hire",
     upgrade_shaft: "upgrade", upgrade_lift_cap: "upgrade", upgrade_lift_speed: "upgrade",
     unlock_layer: "unlock_layer", claim_flare: "claim_flare", buy_foreman: "foreman", toggle_foreman: "foreman",
+    survey_layer: "ui_click", dig_pocket: "ui_click",
+    install_pipe: "upgrade", repair_pipe: "upgrade",
+    route_belt: "upgrade", dig_ramp: "upgrade", fill_pit: "upgrade", stamp_layer: "upgrade", accept_contract: "ui_click", save_stamp: "ui_click",
   };
   sfx(soundMap[cmd.type] ?? "ui_click");
   if (cmd.type === "unlock_layer") render.pulse("unlock");
   else if (cmd.type === "claim_flare") render.pulse("coin");
-  else if (cmd.type.indexOf("upgrade") === 0) render.pulse("upgrade");
+  else if (cmd.type.indexOf("upgrade") === 0 || cmd.type === "dig_pocket") render.pulse("upgrade");
+  if (cmd.type === "dig_pocket" && cmd.layer !== undefined) {
+    app.selectedLayer = cmd.layer;
+    announce(T("Pocket {n} is now the working face.", { n: (cmd.pocket ?? 0) + 1 }));
+  }
   if (cmd.type === "unlock_layer") {
     announce(T("Layer {n} opened.", { n: (res.events[0]?.layer ?? 0) + 1 }));
     checkAchievement("deep_milestone", R.unlockedCount(run.state) >= 6);
@@ -281,6 +297,18 @@ export function invalidText(reason: string): string {
   map[R.REASONS.NO_WORKERS!] = N("Nobody assigned there.");
   map[R.REASONS.INSUFFICIENT_FUNDS!] = N("Not enough credits.");
   map[R.REASONS.ALL_UNLOCKED!] = N("All seams are open.");
+  map[R.REASONS.ALREADY_SURVEYED!] = N("This layer has already been surveyed.");
+  map[R.REASONS.NOT_NEXT_LAYER!] = N("Survey the next sealed layer before opening it.");
+  map[R.REASONS.POCKET_UNREACHABLE!] = N("Dig the pocket directly in front first.");
+  map[R.REASONS.ACTIVE_POCKET!] = N("Workers are already mining this pocket.");
+  map[R.REASONS.PIPE_BROKEN!] = N("Repair the broken pipe first.");
+  map[R.REASONS.RESEARCH_REQUIRED!] = N("Complete the project at the research bench first.");
+  map[R.REASONS.NO_PIT!] = N("No pit there.");
+  map[R.REASONS.NO_OFFER!] = N("No offer to accept.");
+  map[R.REASONS.CONTRACT_BUSY!] = N("A contract is already running.");
+  map[R.REASONS.NO_STAMP!] = N("Save a stamp first.");
+  map[R.REASONS.STAMP_BLOCKED!] = N("A pit blocks that space.");
+  map[R.REASONS.NOTHING_TO_STAMP!] = N("That seam already matches the stamp.");
   map[R.REASONS.NO_FLARE!] = N("No active flare.");
   map[R.REASONS.MECHANIC_DISABLED!] = N("Not available here.");
   map[R.REASONS.TERMINAL!] = N("The shift is over.");
@@ -320,17 +348,72 @@ export function onLayerPicked(idx: number): void {
   if (!st.layers[idx]!.unlocked) announce(T("Layer {n} is sealed. Open it from the Foreman's Panel.", { n: idx + 1 }));
 }
 
+export function openGeology(): void {
+  const state = app.run?.state;
+  if (!state?.ruleset.geology || app.modal) return;
+  const next = R.nextLockedLayer(state);
+  const layer = app.selectedLayer ?? (next < 0 ? state.layers.length - 1 : next);
+  app.modal = { kind: "geology", layer };
+  app.modalFrame = frame().frame;
+}
+
+export function openWasher(): void {
+  if (!app.run?.state.processing || app.modal) return;
+  app.modal = { kind: "washer" };
+  app.modalFrame = frame().frame;
+}
+export function openConveyor(): void {
+  if (!app.run?.state.conveyor || app.modal) return;
+  app.modal = { kind: "conveyor" };
+  app.modalFrame = frame().frame;
+}
+export function openTailings(): void {
+  if (!app.run?.state.waste || app.modal) return;
+  app.modal = { kind: "tailings" };
+  app.modalFrame = frame().frame;
+}
+export function openRamps(): void {
+  if (!app.run?.state.ramps || app.modal) return;
+  app.modal = { kind: "ramps" };
+  app.modalFrame = frame().frame;
+}
+export function openContracts(): void {
+  if (!app.run?.state.contracts || app.modal) return;
+  app.modal = { kind: "contracts" };
+  app.modalFrame = frame().frame;
+}
+export function openStamps(): void {
+  if (!app.run?.state.stamps || app.modal) return;
+  app.modal = { kind: "stamps" };
+  app.modalFrame = frame().frame;
+}
+export function openResearch(): void {
+  if (!app.run?.state.research || app.modal) return;
+  app.modal = { kind: "research" };
+  app.modalFrame = frame().frame;
+}
+
 // ------------------------------------------------------------------ lessons
 function lessonCheckCommand(cmd: Cmd): void {
-  const step = app.lesson!.steps[app.lessonStepIdx];
-  if (!step) return;
-  const req = step.require;
-  if (req.type === cmd.type && (req.layer === undefined || req.layer === cmd.layer)) advanceLesson();
+  // Every action is remembered, so one taken early still counts when its step comes up.
+  lessonDid.push(cmd);
+  lessonCatchUp();
+}
+const lessonDid: Cmd[] = [];
+function lessonCatchUp(): void {
+  while (app.lesson && app.run && !app.run.closed) {
+    const req = app.lesson.steps[app.lessonStepIdx]?.require;
+    if (!req) return;
+    const at = lessonDid.findIndex((c) => c.type === req.type && (req.layer === undefined || req.layer === c.layer));
+    if (at < 0) return;
+    lessonDid.splice(at, 1);
+    advanceLesson();
+  }
 }
 function lessonCheckEarn(): void {
   if (!app.lesson || !app.run) return;
   const step = app.lesson.steps[app.lessonStepIdx];
-  if (step && step.require.type === "earn" && app.run.state.lifetimeEarned >= (step.require.amount ?? 0)) advanceLesson();
+  if (step && step.require.type === "earn" && app.run.state.lifetimeEarned >= (step.require.amount ?? 0)) { advanceLesson(); lessonCatchUp(); }
 }
 function advanceLesson(): void {
   const lesson = app.lesson!;
@@ -339,7 +422,6 @@ function advanceLesson(): void {
   if (app.lessonStepIdx >= lesson.steps.length) {
     profile().lessons[lesson.id] = true;
     platform.saveProfile();
-    toast(T("Lesson complete!"), "good");
     S.dispatch(app.run!, { type: "end_run" });
   } else announce(lessonStepText(lesson.steps[app.lessonStepIdx]!));
 }
@@ -351,7 +433,7 @@ export function lessonBanner(): string | null {
   if (!app.lesson) return null;
   const step = app.lesson.steps[app.lessonStepIdx];
   if (!step) return null;
-  return T("Lesson {n}/{total}: {text}", { n: app.lessonStepIdx + 1, total: app.lesson.steps.length, text: lessonStepText(step) });
+  return T("Step {n}/{total}: {text}", { n: app.lessonStepIdx + 1, total: app.lesson.steps.length, text: lessonStepText(step) });
 }
 
 // ------------------------------------------------------------------ the end of a run
@@ -378,8 +460,9 @@ function onRunClosed(): void {
   const run = app.run!;
   const st = run.state;
   const won = !!st.terminal?.won;
-  sfx(won ? "terminal_win" : "terminal_lose");
-  render.pulse(won ? "complete" : "error");
+  const good = won || (!!app.lesson && app.lessonStepIdx >= app.lesson.steps.length);
+  sfx(good ? "terminal_win" : "terminal_lose");
+  render.pulse(good ? "complete" : "error");
   const p = profile();
   const result = run.result!;
   p.stats.runsPlayed++;
@@ -413,7 +496,12 @@ function onRunClosed(): void {
   }
   p.mastery.xp += S.masteryXpFor(result);
   const achieved: string[] = [];
-  const completed = (won && !!st.ruleset.goals) || (!!app.lesson && app.lessonStepIdx >= app.lesson.steps.length);
+  const lessonDone = !!app.lesson && app.lessonStepIdx >= app.lesson.steps.length;
+  if (lessonDone) {
+    const next = C.LESSONS[C.LESSONS.findIndex((l) => l.id === app.lesson!.id) + 1];
+    nextContent = next ? lessonToContent(next) : C.journeyByIndex(0);
+  }
+  const completed = (won && !!st.ruleset.goals) || lessonDone;
   achieved.push(...unlockAch("first_completion", completed));
   achieved.push(...unlockAch("mechanic_mastery", C.LESSONS.every((l) => p.lessons[l.id])));
   achieved.push(...unlockAch("streak_7", Object.keys(p.daily).length >= 7));
@@ -430,14 +518,18 @@ function onRunClosed(): void {
   }
   app.results = {
     run, content, mode: app.mode!, won, reason: st.terminal!.reason, score: result.score, stars, newBest,
-    achievements: achieved, nextContent, leaderboard,
+    achievements: achieved, nextContent, leaderboard, lessonDone,
   };
   const head = resultsHeadline(app.results);
   announce(T("{headline}. Score {score}.", { headline: head, score: R.formatCoins(result.score.total) }), true);
   setScreen("results", "btn-results-0");
 }
+export function resultsWon(d: ResultsData): boolean {
+  return d.lessonDone || (d.won && d.reason !== "player-ended");
+}
 export function resultsHeadline(d: ResultsData): string {
-  const won = d.won && d.reason !== "player-ended";
+  if (d.lessonDone) return T("Lesson complete!");
+  const won = resultsWon(d);
   return won ? T("Objective complete") : d.reason === "time-up" ? T("Time is up") : d.reason === "moves-exhausted" ? T("Out of moves") : T("Shift ended");
 }
 
@@ -471,12 +563,18 @@ export function resumeSaved(): void {
   if (!data) return;
   const resumed = S.resumeRun(data);
   if (!resumed) { toast(T("Saved shift could not be restored."), "err"); return; }
-  const content: Content = { id: data.contentId, name: N("Practice (resumed)"), version: data.contentVersion, seed: data.seed, theme: settings.theme, goals: null, limits: null, parSec: 0 };
+  const practice = R.fixedStep(resumed.state)
+    ? C.PRACTICE_DIFFICULTIES.find((entry) => "practice-" + entry.id === data.contentId)
+    : undefined;
+  const content: Content = {
+    id: data.contentId, name: N("Practice (resumed)"), version: data.contentVersion, seed: data.seed,
+    theme: settings.theme, goals: null, limits: null, parSec: 0, ...(practice ? { overrides: practice.overrides } : {}),
+  };
   app.content = content;
   app.mode = data.mode || "practice";
   app.run = {
     id: data.runId, mode: app.mode, contentId: data.contentId, contentVersion: data.contentVersion, seed: data.seed,
-    state: resumed.state, log: data.log || [], pendingAdvanceMs: 0, undoStack: [], hashes: [], startedAt: Date.now(),
+    state: resumed.state, log: resumed.log ?? data.log ?? [], pendingAdvanceMs: 0, undoStack: [], hashes: [], startedAt: Date.now(),
     lastSavedAt: Date.now(), closed: false, result: null,
   };
   app.lesson = null;
@@ -666,7 +764,9 @@ onStart(() => {
   applyLook();
   render.setTheme(currentTheme());
   render.setActive(true);
-  setScreen("title", "btn-play");
+  const p = profile();
+  const fresh = !app.savedRun && !p.stats.runsPlayed && !Object.keys(p.lessons).length && !Object.keys(p.journey).length;
+  setScreen("title", fresh ? "btn-first-lesson" : "btn-play");
 });
 platform.onSettingsChange(() => {
   applyMotion();
@@ -734,6 +834,25 @@ function handleEvents(events: RulesEvent[]): void {
   for (const e of events) {
     if (e.type === "flare_started") { sfx("flare_started"); announce(T("Seam flare on Layer {n}", { n: (e.layer ?? 0) + 1 })); }
     else if (e.type === "flare_expired") { sfx("flare_expired"); announce(T("The flare on Layer {n} faded.", { n: (e.layer ?? 0) + 1 })); }
+    else if (e.type === "pipe_broken") {
+      sfx("pipe_broken");
+      announce(T("Pipe burst. The washer has stopped."), true);
+    } else if (e.type === "pit_opened") {
+      sfx("pipe_broken");
+      announce(T("A pit opened on Layer {n}.", { n: (e.layer ?? 0) + 1 }), true);
+    } else if (e.type === "contract_offered") {
+      sfx("flare_started");
+      announce(T("A surface buyer has made an offer."), true);
+    } else if (e.type === "contract_done") {
+      sfx("claim_flare");
+      announce(T("Contract filled: +{credits} credits.", { credits: R.formatCoins(e.credits ?? 0) }), true);
+    } else if (e.type === "contract_failed") {
+      sfx("flare_expired");
+      announce(T("Contract missed."), true);
+    } else if (e.type === "research_complete") {
+      sfx("upgrade");
+      announce(T("Research complete. Your crew returned."), true);
+    }
   }
   if (app.run) {
     const bucket = Math.floor(app.run.state.lifetimeEarned / (100 * R.COIN_SCALE));

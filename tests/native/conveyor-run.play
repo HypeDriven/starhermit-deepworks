@@ -1,0 +1,51 @@
+# viewport 360x780
+until 600 Daily Vein
+frames 15
+touch =Play
+until 150 Choose your shift
+frames 12
+touch Free play at your chosen difficulty
+until 150 Conveyor Run
+frames 12
+touch Conveyor Run
+until 150 Start shift
+frames 12
+touch =Start shift
+until 150 Endless shift
+frames 200
+touch =Conveyor
+until 150 Build on Layer 2
+expect Build on Layer 1 · 4.1
+expect Build on Layer 2 · 4.3
+expect 55 Credits
+save conveyor-choice
+touch Build on Layer 2
+until 150 Ore sold by belt
+expect 1.8 ore/s
+frames 90
+save conveyor-layer-2
+touch =Back to mine
+frames 15
+touch =Geology
+until 150 Narrow shaft
+touch =Previous layer
+until 150 Water slows extraction
+touch Upgrade shaft
+until 150 Drained.
+touch =Back to mine
+frames 15
+touch =Conveyor
+until 150 Route Layer 1 · 5.0
+expect Route Layer 2 · 4.9
+save conveyor-reroute
+touch Route Layer 1
+frames 60
+save conveyor-layer-1
+touch =Pause belt
+until 150 none
+save conveyor-paused
+touch Route Layer 2
+until 150 Pause belt
+touch =Back to mine
+frames 15
+save conveyor-mine

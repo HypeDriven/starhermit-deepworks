@@ -1,0 +1,30 @@
+# viewport 360x780
+until 600 Daily Vein
+frames 15
+touch =Play
+until 150 Choose your shift
+frames 12
+touch Free play at your chosen difficulty
+until 150 Tailings Shift
+frames 12
+touch Tailings Shift
+until 150 Start shift
+frames 12
+touch =Start shift
+until 150 Endless shift
+frames 200
+touch Tailings
+until 150 Tailings pile
+expect Crew pace
+expect 100%
+expect 0 / 3
+save tailings-panel
+touch Build dump
+until 150 1 / 3
+save tailings-dump
+touch Build filter
+frames 30
+save tailings-filter
+touch =Back to mine
+frames 15
+save tailings-mine

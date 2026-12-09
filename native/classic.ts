@@ -20,21 +20,37 @@ export interface Mechanics { lift: boolean; flares: boolean; foreman: boolean; s
 export interface Goal { type: "earn" | "depth" | "rate"; amount: number }
 export interface Ruleset {
   layerCount: number; workerCapPerLayer: number; foremanCost: number; flareDurationSec: number; parSec: number;
+  geology?: boolean;
   goals: Goal | null; limits: { timeSec?: number; moves?: number } | null; mechanics: Mechanics; awayCapSec?: number;
   [k: string]: unknown;
 }
-export interface Layer { unlocked: boolean; workers: number; shaftLevel: number; milliOre: number }
+export type ShaftTrait = "plain" | "wet" | "narrow" | "rich";
+export interface PocketGround { vein: number; surveyed: boolean; dug: number; active: number | null }
+export interface Layer { unlocked: boolean; workers: number; shaftLevel: number; milliOre: number; trait?: ShaftTrait; ground?: PocketGround }
 export interface Flare { layer: number; id: number; expiresTick: number }
+export interface Pipe { installed: boolean; pressure: number; strainMs: number; broken: boolean }
+export type ResearchProject = "washer" | "conveyor" | "depth";
 export interface State {
   version: number; seed: number; tick: number; tickMs: number; coins: number; lifetimeEarned: number; hires: number;
   ruleset: Ruleset; layers: Layer[]; workers: { total: number; idle: number };
   lift: { capLevel: number; speedLevel: number }; foreman: { unlocked: boolean; enabled: boolean };
+  processing?: { washer: boolean; milliOre: number; washedMilliOre: number; pipe?: Pipe };
+  conveyor?: { built: boolean; layer: number | null; soldMilliOre: number };
+  ramps?: { ramp: boolean[]; pit: boolean[]; nextPitMs: number; pitCount: number };
+  stamps?: { saved: { shaft: number; ramp: boolean; from: number } | null };
+  contracts?: {
+    offer: { id: number; qty: number; pay: number; leftMs: number } | null;
+    active: { id: number; qty: number; pay: number; leftMs: number; base: number } | null;
+    nextOfferMs: number; counter: number; done: number; failed: number; earned: number;
+  };
+  waste?: { pile: number; carry: number; dumps: number; filter: boolean };
+  research?: { project: ResearchProject | null; crew: (number | null)[]; workMs: Record<ResearchProject, number> };
   flare: { active: Flare | null }; stats: { playerCommands: number; invalidActions: number; maxRateMilliOreSec: number };
   terminal: { reason: string; won: boolean } | null;
 }
-export interface Cmd { type: string; layer?: number; id?: unknown }
-export interface RulesEvent { type: string; layer?: number; credits?: number }
-export interface Legal { type: string; layer?: number; enabled: boolean; reason?: string; cost?: number; id?: number }
+export interface Cmd { type: string; layer?: number; id?: unknown; pocket?: number; pressure?: number; project?: ResearchProject }
+export interface RulesEvent { type: string; layer?: number; credits?: number; pocket?: number; project?: ResearchProject }
+export interface Legal { type: string; layer?: number; enabled: boolean; reason?: string; cost?: number; id?: number; pocket?: number; project?: ResearchProject }
 export interface ScoreInfo {
   total: number;
   components: { earned: number; flares: number; depthBonus: number; timeBonus: number; efficiencyPermille: number };
@@ -73,6 +89,22 @@ export interface Profile {
 
 interface RulesApi {
   COIN_SCALE: number; ORE_SCALE: number;
+  POCKET_COLUMNS: number; POCKET_COUNT: number;
+  WASHER_RATE: number; WASHER_CAPACITY: number; WASHER_PREMIUM_PERCENT: number;
+  PIPE_STRAIN_LIMIT_MS: number;
+  BELT_RATE: number;
+  TAILINGS_SAFE: number; TAILINGS_MAX: number; DUMP_MAX: number; DUMP_DRAIN: number;
+  crewPace(s: State): number;
+  fixedStep(s: State): boolean;
+
+  stampCost(s: State, layer: number): number;
+  upgradeGain(s: State, type: string, layer?: number): number;
+  RAMP_COST: number; RAMP_BONUS_PERCENT: number; PIT_FILL_COST: number; PIT_INTERVAL_MS: number;
+  CONTRACT_WINDOW_MS: number; CONTRACT_OFFER_MS: number;
+  RESEARCH_PROJECTS: Record<ResearchProject, number>;
+  RESEARCH_SEATS: number;
+  researchUnlocked(s: State, project: ResearchProject): boolean;
+  washerRate(s: State): number;
   REASONS: Record<string, string>;
   hashString(s: string): number;
   mergeRuleset(o: Record<string, unknown>): Ruleset;
@@ -82,12 +114,14 @@ interface RulesApi {
   score(s: State): ScoreInfo;
   isBlocked(s: State, i: number): boolean;
   layerRate(s: State, i: number): number;
+  layerValuePerMilliOre(s: State, i: number): number;
+  workerCap(s: State, i: number): number;
   liftRate(s: State): number;
   liftCapacity(s: State): number;
   liftCycleMs(s: State): number;
   binCapMilli(s: State, i: number): number;
   totalExtractionRate(s: State): number;
-  incomeRate(s: State): number;
+  incomeRate(s: State, beltLayer?: number | null): number;
   hireCost(s: State): number;
   shaftCost(s: State, i: number): number;
   liftCapCost(s: State): number;
@@ -119,7 +153,7 @@ interface SessionApi {
   saveRun(r: Run): boolean;
   loadSavedRun(): SavedRun | null;
   clearSavedRun(): void;
-  resumeRun(d: SavedRun, cap?: number): { state: State; away: { seconds: number; capped: boolean; earned: number } } | null;
+  resumeRun(d: SavedRun, cap?: number): { state: State; log?: unknown[]; away: { seconds: number; capped: boolean; earned: number } } | null;
   defaultProfile(): Profile;
   loadProfile(): Profile;
   loadProfileRaw(raw: string): Profile | null;

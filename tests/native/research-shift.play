@@ -1,0 +1,50 @@
+# viewport 360x780
+until 600 Daily Vein
+frames 15
+touch =Play
+until 150 Choose your shift
+frames 12
+touch Free play at your chosen difficulty
+until 150 Practice
+frames 15
+touch Research Shift
+until 150 Start shift
+frames 12
+touch =Start shift
+until 150 Endless shift
+frames 200
+touch =Research bench
+until 150 Deeper shafts
+save research-options
+touch =Washer
+until 150 From Layer 1
+touch =From Layer 1
+until 150 1 / 2
+save research-one
+touch =From Layer 2
+until 150 2 / 2
+save research-two
+until 300 ✓ Washer
+expect 0 / 2
+save research-unlocked
+touch =Back to mine
+until 150 Washer
+touch =Washer
+until 150 Build washer
+touch Build washer
+until 150 Install pipe
+save research-washer
+touch =Back to mine
+frames 15
+touch =Research bench
+until 150 Deeper shafts
+touch =Deeper shafts
+until 150 From Layer 1
+touch =From Layer 1
+touch =From Layer 2
+until 350 ✓ Deeper shafts
+touch =Back to mine
+until 150 Open L3
+touch Open L3
+frames 15
+save research-open-layer

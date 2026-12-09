@@ -26,6 +26,46 @@
   var ORE_SCALE = 1000;          // milli-ore per ore
   var COIN_SCALE = 1000;         // milli-credits per credit
   var STEP_MS = 100;             // fixed simulation step
+  var POCKET_COLUMNS = 3;
+  var POCKET_COUNT = 6;
+  var FIRST_POCKET_LAYER = 2;
+  var SHAFT_TRAITS = ['plain', 'wet', 'narrow', 'rich', 'wet', 'rich'];
+  var WASHER_COST = 60 * COIN_SCALE;
+  var WASHER_RATE = ORE_SCALE;
+  var WASHER_CAPACITY = 2 * ORE_SCALE;
+  var WASHER_PREMIUM_PERCENT = 50;
+  var PIPE_COST = 25 * COIN_SCALE;
+  var PIPE_REPAIR_COST = 12 * COIN_SCALE;
+  var PIPE_REQUIRED_PRESSURE = 2;
+  var PIPE_BOOST_PRESSURE = 3;
+  var PIPE_STRAIN_LIMIT_MS = 8000;
+  var PIPE_STEADY_RATE = 700;
+  var BELT_COST = 55 * COIN_SCALE;
+  var BELT_RATE = 1800;
+  var RESEARCH_PROJECTS = { washer: 5000, conveyor: 6500, depth: 8000 };
+  var RESEARCH_SEATS = 2;
+  // Tailings (practice only): mining makes waste; a pile past the safe limit slows the crew.
+  var TAILINGS_PERCENT = 30;      // milli-tailings made per 100 milli-ore mined
+  var TAILINGS_FILTERED_PERCENT = 10;
+  var TAILINGS_SAFE = 30000;      // milli-tailings the crew tolerates
+  var TAILINGS_MAX = 90000;       // the pile stops growing here (slowest pace)
+  var TAILINGS_MIN_PACE = 40;     // slowest crew pace, percent
+  var DUMP_MAX = 3;
+  var DUMP_DRAIN = 500;           // milli-tailings carted away per second, per dump
+  var DUMP_COST = 40 * COIN_SCALE;
+  // Ramp Works (practice only): ramps make trucks reach a seam faster; pits block it until filled.
+  var RAMP_COST = 45 * COIN_SCALE;
+  var RAMP_BONUS_PERCENT = 30;    // extra output of a rammed layer
+  var PIT_FILL_COST = 18 * COIN_SCALE;
+  var PIT_INTERVAL_MS = 45000;    // a pit opens on a rammed (or belt) layer this often
+  var STAMP_PERCENT = 70;         // a stamp costs this share of buying the same fit-out by hand
+  // Contract Shift (practice only): a surface buyer wants washed ore by a deadline.
+  var CONTRACT_GAP_MS = 20000;    // quiet time before the next offer
+  var CONTRACT_OFFER_MS = 25000;  // an offer waits this long
+  var CONTRACT_WINDOW_MS = 60000; // time to deliver once accepted
+  var CONTRACT_QTY = 12000;       // milli-ore of washed ore asked for
+  var CONTRACT_BONUS_PERCENT = 150; // paid on top of the open sale, as a share of raw value
+  var FILTER_COST = 70 * COIN_SCALE;
 
   // ---------------------------------------------------------------- RNG ---
   // mulberry32 with explicit, serializable state.
@@ -130,6 +170,15 @@
         carry: 0,          // sub-milli-ore extraction remainder (milli-ore*ms)
         haulCarry: 0       // sub-milli-ore transport remainder
       });
+      if (rs.geology) {
+        layers[i].trait = SHAFT_TRAITS[i] || 'plain';
+        if (i >= FIRST_POCKET_LAYER) {
+          layers[i].ground = {
+            vein: POCKET_COLUMNS + hashString('deepworks.vein.' + (seed >>> 0) + '.' + i) % POCKET_COLUMNS,
+            surveyed: false, dug: 0, active: null, oreValue: 0, saleCarry: 0
+          };
+        }
+      }
     }
     var state = {
       version: VERSION,
@@ -156,9 +205,30 @@
       },
       terminal: null               // {reason, tick, won}
     };
-    // initial assignment: all workers on layer 0
-    state.layers[0].workers = rs.startWorkers;
-    state.workers.idle = 0;
+    if (rs.processing) {
+      state.processing = { washer: false, milliOre: 0, oreValue: 0, saleCarry: 0, washedMilliOre: 0 };
+      if (rs.pipes) {
+        state.processing.pipe = { installed: false, pressure: 1, strainMs: 0, broken: false };
+      }
+    }
+    if (rs.conveyor) state.conveyor = { built: false, layer: null, soldMilliOre: 0 };
+    if (rs.ramps || rs.stamps) {
+      var rampList = [], pitList = [];
+      for (var rl = 0; rl < layers.length; rl++) { rampList.push(false); pitList.push(false); }
+      state.ramps = { ramp: rampList, pit: pitList, nextPitMs: PIT_INTERVAL_MS, pitCount: 0 };
+    }
+    if (rs.stamps) state.stamps = { saved: null };
+    if (rs.contracts) state.contracts = { offer: null, active: null, nextOfferMs: CONTRACT_GAP_MS, counter: 0, done: 0, failed: 0, earned: 0 };
+    if (rs.tailings) state.waste = { pile: 0, carry: 0, dumps: 0, filter: false };
+    if (rs.research) {
+      state.research = { project: null, crew: [], workMs: { washer: 0, conveyor: 0, depth: 0 } };
+    }
+    var startingCrew = rs.startCrew || [rs.startWorkers];
+    for (var slot = 0; slot < Math.min(startingCrew.length, Math.max(1, rs.startUnlocked), layers.length); slot++) {
+      var workers = Math.min(startingCrew[slot], state.workers.idle);
+      layers[slot].workers = workers;
+      state.workers.idle -= workers;
+    }
     scheduleNextFlare(state, true);
     return state;
   }
@@ -167,16 +237,64 @@
   function shaftMult(state, i) {
     return Math.pow(state.ruleset.shaftRateMult, state.layers[i].shaftLevel);
   }
+  function workerCap(state, i) {
+    var cap = state.ruleset.workerCapPerLayer;
+    var layer = state.layers[i];
+    return layer.trait === 'narrow' ? Math.min(cap, 2 + layer.shaftLevel) : cap;
+  }
+  function workerRate(state, i) {
+    var layer = state.layers[i];
+    if (!layer.unlocked || layer.ground && layer.ground.active === null) return 0;
+    var drainage = layer.trait === 'wet' && layer.shaftLevel === 0 ? 0.66 : 1;
+    return state.ruleset.layerRich[i] * shaftMult(state, i) * drainage;
+  }
   function binCapMilli(state, i) {
     return Math.floor(state.ruleset.binCap[i] * Math.pow(state.ruleset.shaftBinMult, state.layers[i].shaftLevel));
   }
+  // Crew pace in percent: 100 until the tailings pile passes the safe limit, then it falls to the floor.
+  function crewPace(state) {
+    var waste = state.waste;
+    if (!waste || waste.pile <= TAILINGS_SAFE) return 100;
+    return Math.max(TAILINGS_MIN_PACE, 100 - Math.floor((waste.pile - TAILINGS_SAFE) * (100 - TAILINGS_MIN_PACE) / (TAILINGS_MAX - TAILINGS_SAFE)));
+  }
   function layerRate(state, i) { // milli-ore per second
     var L = state.layers[i];
-    if (!L.unlocked) return 0;
-    return Math.floor(L.workers * state.ruleset.layerRich[i] * shaftMult(state, i));
+    var rate;
+    // Keep multiplication order on archived runs: their state hashes are pinned.
+    if (!state.ruleset.geology) rate = L.unlocked ? Math.floor(L.workers * state.ruleset.layerRich[i] * shaftMult(state, i)) : 0;
+    else rate = Math.floor(L.workers * workerRate(state, i));
+    if (state.waste) rate = Math.floor(rate * crewPace(state) / 100);
+    if (state.ramps) {
+      if (state.ramps.pit[i]) return 0;
+      if (state.ramps.ramp[i]) rate = Math.floor(rate * (100 + RAMP_BONUS_PERCENT) / 100);
+    }
+    return rate;
+  }
+  // Modes whose transport and clocks run on fixed boundaries (replays coalesce frame advances).
+  function fixedStep(state) {
+    return !!(state.processing || state.conveyor || state.research || state.waste || state.ramps || state.contracts);
+  }
+  function stampCost(state, layer) {
+    var saved = state.stamps && state.stamps.saved;
+    var L = state.layers[layer];
+    if (!saved || !L) return 0;
+    var total = 0;
+    for (var lv = L.shaftLevel; lv < saved.shaft; lv++) {
+      total += Math.floor(state.ruleset.shaftBase * (layer + 1) * Math.pow(state.ruleset.shaftGrowth, lv));
+    }
+    if (saved.ramp && !state.ramps.ramp[layer]) total += RAMP_COST;
+    return Math.floor(total * STAMP_PERCENT / 100);
+  }
+  function orePrice(state, i, pocket) {
+    var layer = state.layers[i], price = state.ruleset.layerValue[i];
+    if (layer.trait === 'rich') price = Math.floor(price * 1.25);
+    if (!layer.ground || pocket === null || pocket === undefined) return price;
+    var grade = 100 + (pocket >= POCKET_COLUMNS ? 35 : 0) + (pocket === layer.ground.vein ? 65 : 0);
+    return Math.floor(price * grade / 100);
   }
   function layerValuePerMilliOre(state, i) { // milli-credits per milli-ore
-    return state.ruleset.layerValue[i] / ORE_SCALE;
+    var ground = state.layers[i].ground;
+    return orePrice(state, i, ground && ground.active) / ORE_SCALE;
   }
   function liftCapacity(state) { // milli-ore per trip
     return Math.floor(state.ruleset.liftCapBase * Math.pow(state.ruleset.liftCapGrowth, state.lift.capLevel));
@@ -187,21 +305,50 @@
   function liftRate(state) { // milli-ore per second transport capacity
     return (liftCapacity(state) * 1000) / liftCycleMs(state);
   }
+  // Milli-credits per second one more purchase would add to income (shown on its button):
+  // zero when something else is the bottleneck.
+  function upgradeGain(state, type, layer) {
+    var before = incomeRate(state);
+    var after = before;
+    var tryOne = function (target, key) {
+      target[key]++;
+      after = Math.max(after, incomeRate(state));
+      target[key]--;
+    };
+    if (type === 'hire') {
+      // With a worker already idle and a seam free, another hire adds nothing until that one is placed.
+      if (state.workers.idle > 0 && state.layers.some(function (L, n) { return L.unlocked && L.workers < workerCap(state, n); })) return 0;
+      for (var i = 0; i < state.layers.length; i++) {
+        if (state.layers[i].unlocked && state.layers[i].workers < workerCap(state, i)) tryOne(state.layers[i], 'workers');
+      }
+    } else if (type === 'upgrade_shaft') tryOne(state.layers[layer], 'shaftLevel');
+    else tryOne(state.lift, type === 'upgrade_lift_cap' ? 'capLevel' : 'speedLevel');
+    return after - before;
+  }
   function totalExtractionRate(state) {
     var t = 0;
     for (var i = 0; i < state.layers.length; i++) t += layerRate(state, i);
     return t;
   }
   // effective income rate in milli-credits/sec if nothing is bin-blocked
-  function incomeRate(state) {
-    var income = 0;
+  function incomeRate(state, beltLayer) {
+    if (beltLayer === undefined) beltLayer = state.conveyor ? state.conveyor.layer : null;
+    var income = beltLayer === null ? 0
+      : Math.min(BELT_RATE, layerRate(state, beltLayer)) * layerValuePerMilliOre(state, beltLayer);
     var haulLeft = liftRate(state);
+    var washLeft = washerRate(state);
     for (var i = state.layers.length - 1; i >= 0; i--) {
+      if (i === beltLayer) continue;
       var r = layerRate(state, i);
       if (r <= 0) continue;
       var hauled = Math.min(r, haulLeft);
       haulLeft -= hauled;
       income += hauled * layerValuePerMilliOre(state, i);
+      if (washLeft > 0) {
+        var washed = Math.min(washLeft, hauled);
+        income += washed * layerValuePerMilliOre(state, i) * WASHER_PREMIUM_PERCENT / 100;
+        washLeft -= washed;
+      }
     }
     return Math.floor(income);
   }
@@ -228,6 +375,13 @@
   function nextLockedLayer(state) {
     for (var i = 0; i < state.layers.length; i++) if (!state.layers[i].unlocked) return i;
     return -1;
+  }
+  function surveyCost(i) { return (16 + i * 6) * COIN_SCALE; }
+  function digCost(i, pocket) {
+    return (22 + (i - FIRST_POCKET_LAYER) * 10 + (pocket >= POCKET_COLUMNS ? 28 : 0)) * COIN_SCALE;
+  }
+  function reachablePocket(ground, pocket) {
+    return pocket < POCKET_COLUMNS || (ground.dug & (1 << (pocket - POCKET_COLUMNS))) !== 0;
   }
 
   // ---------------------------------------------------------------- flares ---
@@ -258,7 +412,23 @@
     FLARE_MISMATCH: 'flare-elsewhere',
     MECHANIC_DISABLED: 'mechanic-unavailable',
     ALREADY_OWNED: 'already-owned',
-    NOT_ENDLESS: 'run-has-objective'
+    ALREADY_SURVEYED: 'already-surveyed',
+    NOT_NEXT_LAYER: 'not-next-layer',
+    POCKET_UNREACHABLE: 'pocket-unreachable',
+    ACTIVE_POCKET: 'active-pocket',
+    PRESSURE_UNCHANGED: 'pressure-unchanged',
+    PIPE_INTACT: 'pipe-intact',
+    PIPE_BROKEN: 'pipe-broken',
+    SAME_BELT_ROUTE: 'same-belt-route',
+    RESEARCH_REQUIRED: 'research-required',
+    RESEARCH_FULL: 'research-full',
+    NOT_ENDLESS: 'run-has-objective',
+    NO_PIT: 'no-pit',
+    NO_OFFER: 'no-contract-offer',
+    CONTRACT_BUSY: 'contract-in-progress',
+    NO_STAMP: 'no-stamp-saved',
+    STAMP_BLOCKED: 'space-blocked',
+    NOTHING_TO_STAMP: 'nothing-to-stamp'
   };
 
   function can(state, cmd) {
@@ -269,7 +439,7 @@
         var L = state.layers[cmd.layer];
         if (!L || !L.unlocked) return { ok: false, reason: REASONS.LAYER_LOCKED };
         if (state.workers.idle <= 0) return { ok: false, reason: REASONS.NO_IDLE_WORKER };
-        if (L.workers >= state.ruleset.workerCapPerLayer) return { ok: false, reason: REASONS.WORKER_CAP };
+        if (L.workers >= workerCap(state, cmd.layer)) return { ok: false, reason: REASONS.WORKER_CAP };
         return { ok: true, reason: REASONS.OK };
       }
       case 'unassign': {
@@ -304,9 +474,34 @@
       case 'unlock_layer': {
         var idx = nextLockedLayer(state);
         if (idx < 0) return { ok: false, reason: REASONS.ALL_UNLOCKED };
+        if (!researchUnlocked(state, 'depth')) return { ok: false, reason: REASONS.RESEARCH_REQUIRED };
         var c4 = unlockCost(state);
         if (state.coins < c4) return { ok: false, reason: REASONS.INSUFFICIENT_FUNDS, cost: c4 };
         return { ok: true, reason: REASONS.OK, cost: c4, layer: idx };
+      }
+      case 'survey_layer': {
+        var surveyLayer = state.layers[cmd.layer];
+        if (!surveyLayer || !surveyLayer.ground) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        if (surveyLayer.ground.surveyed) return { ok: false, reason: REASONS.ALREADY_SURVEYED };
+        if (surveyLayer.unlocked || cmd.layer !== nextLockedLayer(state)) return { ok: false, reason: REASONS.NOT_NEXT_LAYER };
+        var surveyPrice = surveyCost(cmd.layer);
+        return state.coins < surveyPrice
+          ? { ok: false, reason: REASONS.INSUFFICIENT_FUNDS, cost: surveyPrice }
+          : { ok: true, reason: REASONS.OK, cost: surveyPrice };
+      }
+      case 'dig_pocket': {
+        var digLayer = state.layers[cmd.layer], pocket = cmd.pocket;
+        if (!digLayer || !digLayer.ground || !Number.isInteger(cmd.layer) ||
+          !Number.isInteger(pocket) || pocket < 0 || pocket >= POCKET_COUNT) {
+          return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        }
+        if (!digLayer.unlocked) return { ok: false, reason: REASONS.LAYER_LOCKED };
+        if (digLayer.ground.active === pocket) return { ok: false, reason: REASONS.ACTIVE_POCKET };
+        if (!reachablePocket(digLayer.ground, pocket)) return { ok: false, reason: REASONS.POCKET_UNREACHABLE };
+        var digPrice = digLayer.ground.dug & (1 << pocket) ? 0 : digCost(cmd.layer, pocket);
+        return state.coins < digPrice
+          ? { ok: false, reason: REASONS.INSUFFICIENT_FUNDS, cost: digPrice }
+          : { ok: true, reason: REASONS.OK, cost: digPrice };
       }
       case 'claim_flare': {
         if (!m.flares) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
@@ -322,6 +517,69 @@
         if (state.coins < c5) return { ok: false, reason: REASONS.INSUFFICIENT_FUNDS, cost: c5 };
         return { ok: true, reason: REASONS.OK, cost: c5 };
       }
+      case 'buy_washer':
+        if (!state.processing || !m.lift) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        if (!researchUnlocked(state, 'washer')) return { ok: false, reason: REASONS.RESEARCH_REQUIRED };
+        if (state.processing.washer) return { ok: false, reason: REASONS.ALREADY_OWNED };
+        return purchaseCheck(state, WASHER_COST);
+      case 'install_pipe':
+      case 'set_pipe_pressure':
+      case 'repair_pipe':
+        return canWorkOnPipe(state, cmd);
+      case 'route_belt':
+        if (!state.conveyor) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        if (!researchUnlocked(state, 'conveyor')) return { ok: false, reason: REASONS.RESEARCH_REQUIRED };
+        if (!Number.isInteger(cmd.layer) || !state.layers[cmd.layer] || !state.layers[cmd.layer].unlocked) {
+          return { ok: false, reason: REASONS.LAYER_LOCKED };
+        }
+        if (state.conveyor.layer === cmd.layer) return { ok: false, reason: REASONS.SAME_BELT_ROUTE };
+        return state.conveyor.built ? { ok: true, reason: REASONS.OK } : purchaseCheck(state, BELT_COST);
+      case 'build_dump':
+        if (!state.waste) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        if (state.waste.dumps >= DUMP_MAX) return { ok: false, reason: REASONS.ALREADY_OWNED };
+        return purchaseCheck(state, DUMP_COST);
+      case 'build_filter':
+        if (!state.waste) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        if (state.waste.filter) return { ok: false, reason: REASONS.ALREADY_OWNED };
+        return purchaseCheck(state, FILTER_COST);
+      case 'dig_ramp': {
+        if (!state.ramps) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        var rampLayer = state.layers[cmd.layer];
+        if (!rampLayer || !rampLayer.unlocked) return { ok: false, reason: REASONS.LAYER_LOCKED };
+        if (state.ramps.ramp[cmd.layer]) return { ok: false, reason: REASONS.ALREADY_OWNED };
+        return purchaseCheck(state, RAMP_COST);
+      }
+      case 'fill_pit':
+        if (!state.ramps) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        if (!state.layers[cmd.layer] || !state.ramps.pit[cmd.layer]) return { ok: false, reason: REASONS.NO_PIT };
+        return purchaseCheck(state, PIT_FILL_COST);
+      case 'accept_contract':
+        if (!state.contracts) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        if (state.contracts.active) return { ok: false, reason: REASONS.CONTRACT_BUSY };
+        return state.contracts.offer ? { ok: true, reason: REASONS.OK } : { ok: false, reason: REASONS.NO_OFFER };
+      case 'save_stamp': {
+        if (!state.stamps) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        var saveLayer = state.layers[cmd.layer];
+        return saveLayer && saveLayer.unlocked ? { ok: true, reason: REASONS.OK } : { ok: false, reason: REASONS.LAYER_LOCKED };
+      }
+      case 'stamp_layer': {
+        if (!state.stamps) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+        var stampLayer = state.layers[cmd.layer];
+        if (!stampLayer || !stampLayer.unlocked) return { ok: false, reason: REASONS.LAYER_LOCKED };
+        if (!state.stamps.saved) return { ok: false, reason: REASONS.NO_STAMP };
+        if (state.ramps.pit[cmd.layer]) return { ok: false, reason: REASONS.STAMP_BLOCKED };
+        var stampPrice = stampCost(state, cmd.layer);
+        if (stampPrice <= 0) return { ok: false, reason: REASONS.NOTHING_TO_STAMP };
+        return purchaseCheck(state, stampPrice);
+      }
+      case 'pause_belt':
+        return state.conveyor && state.conveyor.layer !== null
+          ? { ok: true, reason: REASONS.OK }
+          : { ok: false, reason: REASONS.MECHANIC_DISABLED };
+      case 'choose_research':
+      case 'staff_research':
+      case 'recall_research':
+        return canRunResearch(state, cmd);
       case 'toggle_foreman':
         if (!state.foreman.unlocked) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
         return { ok: true, reason: REASONS.OK };
@@ -330,6 +588,60 @@
       default:
         return { ok: false, reason: 'unknown-command' };
     }
+  }
+
+  function researchUnlocked(state, project) {
+    return !state.research || state.research.workMs[project] >= RESEARCH_PROJECTS[project];
+  }
+
+  function canRunResearch(state, cmd) {
+    var research = state.research;
+    if (!research) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+    if (cmd.type === 'choose_research') {
+      if (typeof cmd.project !== 'string' || !Object.prototype.hasOwnProperty.call(RESEARCH_PROJECTS, cmd.project) || research.project === cmd.project) {
+        return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+      }
+      if (researchUnlocked(state, cmd.project)) return { ok: false, reason: REASONS.ALREADY_OWNED };
+      return { ok: true, reason: REASONS.OK };
+    }
+    if (cmd.type === 'recall_research') {
+      return research.crew.length > 0 ? { ok: true, reason: REASONS.OK } : { ok: false, reason: REASONS.NO_WORKERS };
+    }
+    if (research.project === null) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+    if (research.crew.length >= RESEARCH_SEATS) return { ok: false, reason: REASONS.RESEARCH_FULL };
+    if (cmd.layer === undefined) {
+      return state.workers.idle > 0 ? { ok: true, reason: REASONS.OK } : { ok: false, reason: REASONS.NO_IDLE_WORKER };
+    }
+    var layer = state.layers[cmd.layer];
+    if (!Number.isInteger(cmd.layer) || !layer || !layer.unlocked) return { ok: false, reason: REASONS.LAYER_LOCKED };
+    return layer.workers > 0 ? { ok: true, reason: REASONS.OK } : { ok: false, reason: REASONS.NO_WORKERS };
+  }
+
+  function canWorkOnPipe(state, cmd) {
+    var washer = state.processing;
+    var pipe = washer && washer.pipe;
+    if (!pipe || !washer.washer) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+    if (cmd.type === 'install_pipe') {
+      if (pipe.installed) return { ok: false, reason: REASONS.ALREADY_OWNED };
+      return purchaseCheck(state, PIPE_COST);
+    }
+    if (!pipe.installed) return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+    if (cmd.type === 'repair_pipe') {
+      return pipe.broken ? purchaseCheck(state, PIPE_REPAIR_COST) : { ok: false, reason: REASONS.PIPE_INTACT };
+    }
+    if (pipe.broken) return { ok: false, reason: REASONS.PIPE_BROKEN };
+    if (!Number.isInteger(cmd.pressure) || cmd.pressure < 1 || cmd.pressure > PIPE_BOOST_PRESSURE) {
+      return { ok: false, reason: REASONS.MECHANIC_DISABLED };
+    }
+    return cmd.pressure === pipe.pressure
+      ? { ok: false, reason: REASONS.PRESSURE_UNCHANGED }
+      : { ok: true, reason: REASONS.OK };
+  }
+
+  function purchaseCheck(state, cost) {
+    return state.coins < cost
+      ? { ok: false, reason: REASONS.INSUFFICIENT_FUNDS, cost: cost }
+      : { ok: true, reason: REASONS.OK, cost: cost };
   }
 
   // Full legal-action list for UI, hints and tutorials. One entry per action
@@ -341,17 +653,55 @@
       list.push(withCmd(state, { type: 'assign', layer: i }));
       list.push(withCmd(state, { type: 'unassign', layer: i }));
       list.push(withCmd(state, { type: 'upgrade_shaft', layer: i }));
+      if (state.conveyor) list.push(withCmd(state, { type: 'route_belt', layer: i }));
+      if (state.ramps) {
+        list.push(withCmd(state, { type: 'dig_ramp', layer: i }));
+        list.push(withCmd(state, { type: 'fill_pit', layer: i }));
+      }
+      if (state.stamps) {
+        list.push(withCmd(state, { type: 'save_stamp', layer: i }));
+        list.push(withCmd(state, { type: 'stamp_layer', layer: i }));
+      }
+      if (state.research) list.push(withCmd(state, { type: 'staff_research', layer: i }));
+      if (state.layers[i].ground) {
+        list.push(withCmd(state, { type: 'survey_layer', layer: i }));
+        for (var p = 0; p < POCKET_COUNT; p++) list.push(withCmd(state, { type: 'dig_pocket', layer: i, pocket: p }));
+      }
       if (state.flare.active && state.flare.active.layer === i && state.flare.active.expiresTick > state.tick) {
         list.push(withCmd(state, { type: 'claim_flare', layer: i, id: state.flare.active.id }));
       }
     }
     for (var f = 0; f < families.length; f++) list.push(withCmd(state, { type: families[f] }));
+    if (state.processing) list.push(withCmd(state, { type: 'buy_washer' }));
+    if (state.conveyor) list.push(withCmd(state, { type: 'pause_belt' }));
+    if (state.contracts) list.push(withCmd(state, { type: 'accept_contract' }));
+    if (state.waste) {
+      list.push(withCmd(state, { type: 'build_dump' }));
+      list.push(withCmd(state, { type: 'build_filter' }));
+    }
+    if (state.research) {
+      Object.keys(RESEARCH_PROJECTS).forEach(function (project) {
+        list.push(withCmd(state, { type: 'choose_research', project: project }));
+      });
+      list.push(withCmd(state, { type: 'staff_research' }));
+      list.push(withCmd(state, { type: 'recall_research' }));
+    }
+    if (state.processing && state.processing.pipe) {
+      list.push(withCmd(state, { type: 'install_pipe' }));
+      for (var pressure = 1; pressure <= PIPE_BOOST_PRESSURE; pressure++) {
+        list.push(withCmd(state, { type: 'set_pipe_pressure', pressure: pressure }));
+      }
+      list.push(withCmd(state, { type: 'repair_pipe' }));
+    }
     return list;
   }
   function withCmd(state, cmd) {
     var r = can(state, cmd);
     var out = { type: cmd.type, enabled: r.ok, reason: r.reason };
     if (cmd.layer !== undefined) out.layer = cmd.layer;
+    if (cmd.pocket !== undefined) out.pocket = cmd.pocket;
+    if (cmd.pressure !== undefined) out.pressure = cmd.pressure;
+    if (cmd.project !== undefined) out.project = cmd.project;
     if (cmd.id !== undefined) out.id = cmd.id;
     if (r.cost !== undefined) out.cost = r.cost;
     if (r.layer !== undefined) out.layer = r.layer;
@@ -413,6 +763,19 @@
         events.push({ type: 'unlock_layer', layer: idx });
         break;
       }
+      case 'survey_layer':
+        state.coins -= check.cost;
+        state.layers[cmd.layer].ground.surveyed = true;
+        events.push({ type: 'survey_layer', layer: cmd.layer, pocket: state.layers[cmd.layer].ground.vein });
+        break;
+      case 'dig_pocket': {
+        var ground = state.layers[cmd.layer].ground;
+        state.coins -= check.cost;
+        ground.dug |= 1 << cmd.pocket;
+        ground.active = cmd.pocket;
+        events.push({ type: 'dig_pocket', layer: cmd.layer, pocket: cmd.pocket });
+        break;
+      }
       case 'claim_flare': {
         var f = state.flare.active;
         var bonus = flareBonus(state, f.layer);
@@ -432,6 +795,89 @@
         state.foreman.unlocked = true;
         state.foreman.enabled = true;
         events.push({ type: 'buy_foreman' });
+        break;
+      case 'buy_washer':
+        state.coins -= check.cost;
+        state.processing.washer = true;
+        events.push({ type: 'buy_washer' });
+        break;
+      case 'install_pipe':
+        state.coins -= check.cost;
+        state.processing.pipe.installed = true;
+        events.push({ type: 'install_pipe' });
+        break;
+      case 'set_pipe_pressure':
+        state.processing.pipe.pressure = cmd.pressure;
+        events.push({ type: 'set_pipe_pressure' });
+        break;
+      case 'repair_pipe':
+        state.coins -= check.cost;
+        state.processing.pipe.broken = false;
+        state.processing.pipe.strainMs = 0;
+        state.processing.pipe.pressure = PIPE_REQUIRED_PRESSURE;
+        events.push({ type: 'repair_pipe' });
+        break;
+      case 'route_belt':
+        state.coins -= check.cost || 0;
+        state.conveyor.built = true;
+        state.conveyor.layer = cmd.layer;
+        events.push({ type: 'route_belt', layer: cmd.layer });
+        break;
+      case 'build_dump':
+        state.coins -= check.cost;
+        state.waste.dumps++;
+        events.push({ type: 'build_dump' });
+        break;
+      case 'dig_ramp':
+        state.coins -= check.cost;
+        state.ramps.ramp[cmd.layer] = true;
+        events.push({ type: 'dig_ramp', layer: cmd.layer });
+        break;
+      case 'fill_pit':
+        state.coins -= check.cost;
+        state.ramps.pit[cmd.layer] = false;
+        events.push({ type: 'fill_pit', layer: cmd.layer });
+        break;
+      case 'accept_contract':
+        state.contracts.active = {
+          id: state.contracts.offer.id, qty: state.contracts.offer.qty, pay: state.contracts.offer.pay,
+          leftMs: CONTRACT_WINDOW_MS, base: state.processing.washedMilliOre
+        };
+        state.contracts.offer = null;
+        events.push({ type: 'accept_contract' });
+        break;
+      case 'save_stamp':
+        state.stamps.saved = { shaft: state.layers[cmd.layer].shaftLevel, ramp: !!state.ramps.ramp[cmd.layer], from: cmd.layer };
+        events.push({ type: 'save_stamp', layer: cmd.layer });
+        break;
+      case 'stamp_layer':
+        state.coins -= check.cost;
+        state.layers[cmd.layer].shaftLevel = Math.max(state.layers[cmd.layer].shaftLevel, state.stamps.saved.shaft);
+        if (state.stamps.saved.ramp) state.ramps.ramp[cmd.layer] = true;
+        events.push({ type: 'stamp_layer', layer: cmd.layer });
+        break;
+      case 'build_filter':
+        state.coins -= check.cost;
+        state.waste.filter = true;
+        events.push({ type: 'build_filter' });
+        break;
+      case 'pause_belt':
+        state.conveyor.layer = null;
+        events.push({ type: 'pause_belt' });
+        break;
+      case 'choose_research':
+        state.research.project = cmd.project;
+        events.push({ type: 'choose_research', project: cmd.project });
+        break;
+      case 'staff_research':
+        if (cmd.layer === undefined) state.workers.idle--;
+        else state.layers[cmd.layer].workers--;
+        state.research.crew.push(cmd.layer === undefined ? null : cmd.layer);
+        events.push({ type: 'staff_research', layer: cmd.layer });
+        break;
+      case 'recall_research':
+        returnResearchWorker(state);
+        events.push({ type: 'recall_research' });
         break;
       case 'toggle_foreman':
         state.foreman.enabled = !state.foreman.enabled;
@@ -462,9 +908,163 @@
     return events;
   }
 
+  function cargoValue(ore, value, take) {
+    return take === ore ? value : Math.floor(value / ore * take);
+  }
+
+  function washerRate(state) {
+    var washer = state.processing;
+    if (!washer || !washer.washer) return 0;
+    var pipe = washer.pipe;
+    if (!pipe) return WASHER_RATE;
+    if (!pipe.installed || pipe.broken || pipe.pressure < PIPE_REQUIRED_PRESSURE) return 0;
+    return pipe.pressure === PIPE_BOOST_PRESSURE ? WASHER_RATE : PIPE_STEADY_RATE;
+  }
+
+  function updatePipe(pipe, dtMs, events) {
+    if (!pipe || !pipe.installed || pipe.broken) return;
+    if (pipe.pressure < PIPE_BOOST_PRESSURE) {
+      pipe.strainMs = Math.max(0, pipe.strainMs - dtMs);
+      return;
+    }
+    pipe.strainMs += dtMs;
+    if (pipe.strainMs >= PIPE_STRAIN_LIMIT_MS) {
+      pipe.broken = true;
+      events.push({ type: 'pipe_broken' });
+    }
+  }
+
+  function washOre(state, dtMs, rate) {
+    var washer = state.processing;
+    var washed = Math.min(washer.milliOre, rate * dtMs / 1000);
+    if (washed === 0) return;
+    var value = cargoValue(washer.milliOre, washer.oreValue, washed);
+    var divisor = 100 * ORE_SCALE;
+    var payout = value * (100 + WASHER_PREMIUM_PERCENT) + washer.saleCarry;
+    var credits = Math.floor(payout / divisor);
+    washer.milliOre -= washed;
+    washer.oreValue -= value;
+    washer.saleCarry = payout % divisor;
+    washer.washedMilliOre += washed;
+    state.coins += credits;
+    state.lifetimeEarned += credits;
+    state.stats.soldMilliOre += washed;
+  }
+
+  function unloadOre(state, layerIndex, take, washer) {
+    var layer = state.layers[layerIndex];
+    var intake = washer ? Math.min(take, WASHER_CAPACITY - washer.milliOre) : 0;
+    var raw = take - intake;
+    var credits;
+    if (layer.ground) {
+      // Unloading carries its own value. Selecting another pocket never reprices stored ore.
+      var value = cargoValue(layer.milliOre, layer.ground.oreValue, take);
+      var toWash = cargoValue(take, value, intake);
+      layer.ground.oreValue -= value;
+      if (intake) washer.oreValue += toWash;
+      var payout = value - toWash + layer.ground.saleCarry;
+      credits = Math.floor(payout / ORE_SCALE);
+      layer.ground.saleCarry = payout % ORE_SCALE;
+    } else {
+      if (intake) washer.oreValue += intake * orePrice(state, layerIndex);
+      credits = Math.floor(raw * layerValuePerMilliOre(state, layerIndex));
+    }
+    if (intake) washer.milliOre += intake;
+    layer.milliOre -= take;
+    state.coins += credits;
+    state.lifetimeEarned += credits;
+    state.stats.soldMilliOre += raw;
+  }
+
+  function returnResearchWorker(state) {
+    var layer = state.research.crew.pop();
+    if (layer !== null && state.layers[layer].workers < workerCap(state, layer)) state.layers[layer].workers++;
+    else state.workers.idle++;
+  }
+
+  function advanceResearch(state, dtMs, events) {
+    var research = state.research;
+    if (!research || research.project === null || research.crew.length === 0) return;
+    var project = research.project;
+    var needed = RESEARCH_PROJECTS[project];
+    research.workMs[project] = Math.min(needed, research.workMs[project] + research.crew.length * dtMs);
+    if (research.workMs[project] < needed) return;
+    research.project = null;
+    while (research.crew.length > 0) returnResearchWorker(state);
+    events.push({ type: 'research_complete', project: project });
+  }
+
+  function makeTailings(state, milliOre) {
+    var waste = state.waste;
+    var total = milliOre * (waste.filter ? TAILINGS_FILTERED_PERCENT : TAILINGS_PERCENT) + waste.carry;
+    waste.carry = total % 100;
+    waste.pile = Math.min(TAILINGS_MAX, waste.pile + Math.floor(total / 100));
+  }
+
+  function advancePits(state, dtMs, events) {
+    var ramps = state.ramps;
+    ramps.nextPitMs -= dtMs;
+    if (ramps.nextPitMs > 0) return;
+    ramps.nextPitMs += PIT_INTERVAL_MS;
+    var beltLayer = state.conveyor ? state.conveyor.layer : null;
+    var open = [];
+    for (var i = 0; i < state.layers.length; i++) {
+      if (state.layers[i].unlocked && !ramps.pit[i] && (ramps.ramp[i] || i === beltLayer)) open.push(i);
+    }
+    if (!open.length) return;
+    var target = open[ramps.pitCount % open.length];
+    ramps.pitCount++;
+    ramps.pit[target] = true;
+    events.push({ type: 'pit_opened', layer: target });
+  }
+
+  function advanceContracts(state, dtMs, events) {
+    var c = state.contracts;
+    if (c.active) {
+      var delivered = state.processing.washedMilliOre - c.active.base;
+      if (delivered >= c.active.qty) {
+        state.coins += c.active.pay;
+        state.lifetimeEarned += c.active.pay;
+        c.earned += c.active.pay;
+        c.done++;
+        events.push({ type: 'contract_done', credits: c.active.pay });
+        c.active = null;
+        c.nextOfferMs = CONTRACT_GAP_MS;
+      } else {
+        c.active.leftMs -= dtMs;
+        if (c.active.leftMs <= 0) {
+          c.failed++;
+          events.push({ type: 'contract_failed' });
+          c.active = null;
+          c.nextOfferMs = CONTRACT_GAP_MS;
+        }
+      }
+      return;
+    }
+    if (c.offer) {
+      c.offer.leftMs -= dtMs;
+      if (c.offer.leftMs <= 0) { c.offer = null; c.nextOfferMs = CONTRACT_GAP_MS; }
+      return;
+    }
+    c.nextOfferMs -= dtMs;
+    if (c.nextOfferMs > 0) return;
+    c.counter++;
+    var best = 0;
+    for (var i = 0; i < state.layers.length; i++) if (state.layers[i].unlocked) best = Math.max(best, state.ruleset.layerValue[i]);
+    var qty = CONTRACT_QTY + 4000 * (c.counter % 3);
+    var pay = Math.floor(qty / ORE_SCALE * best * (100 + CONTRACT_BONUS_PERCENT) / 100);
+    c.offer = { id: c.counter, qty: qty, pay: pay, leftMs: CONTRACT_OFFER_MS };
+    events.push({ type: 'contract_offered' });
+  }
+
   function simulateStep(state, dtMs, events) {
     state.tickMs += dtMs;
     while (state.tickMs >= 1000) { state.tickMs -= 1000; state.tick++; }
+    if (fixedStep(state)) {
+      // Transport runs on fixed boundaries so a replay can coalesce frame advances.
+      if (state.tickMs % STEP_MS !== 0) return;
+      dtMs = STEP_MS;
+    }
 
     var rs = state.ruleset;
 
@@ -474,33 +1074,47 @@
       if (!L.unlocked || L.workers <= 0) continue;
       var rate = layerRate(state, i); // milli-ore/sec
       var produced = rate * dtMs + L.carry;
-      L.milliOre += Math.floor(produced / 1000);
       L.carry = produced % 1000;
       var cap = binCapMilli(state, i);
-      if (L.milliOre > cap) { L.milliOre = cap; } // bin full: overflow stalls extraction
+      var added = Math.min(Math.floor(produced / 1000), cap - L.milliOre);
+      L.milliOre += added;
+      if (L.ground) L.ground.oreValue += added * orePrice(state, i, L.ground.active);
+      if (state.waste) makeTailings(state, added);
     }
+    if (state.waste) state.waste.pile = Math.max(0, state.waste.pile - state.waste.dumps * DUMP_DRAIN * dtMs / 1000);
 
-    // 2. transport + sale (deepest-first priority, continuous approximation)
+    // 2. Wash previous loads, haul the dedicated layer, then serve the others deepest-first.
+    if (state.processing) updatePipe(state.processing.pipe, dtMs, events);
+    var washRate = washerRate(state);
+    var washer = washRate > 0 ? state.processing : null;
+    if (washer) washOre(state, dtMs, washRate);
+    var beltLayer = state.conveyor ? state.conveyor.layer : null;
+    if (beltLayer !== null && !(state.ramps && state.ramps.pit[beltLayer])) {
+      var onBelt = Math.min(state.layers[beltLayer].milliOre, BELT_RATE * dtMs / 1000);
+      if (onBelt > 0) {
+        unloadOre(state, beltLayer, onBelt, null);
+        state.conveyor.soldMilliOre += onBelt;
+      }
+    }
     if (rs.mechanics.lift) {
       var haulBudget = liftRate(state) * dtMs; // milli-ore*ms scaled: rate is milli-ore/sec
       for (var j = state.layers.length - 1; j >= 0; j--) {
         if (haulBudget <= 0) break;
         var Lj = state.layers[j];
-        if (!Lj.unlocked || Lj.milliOre <= 0) continue;
+        if (j === beltLayer || !Lj.unlocked || Lj.milliOre <= 0) continue;
         var want = haulBudget + Lj.haulCarry;
         var take = Math.min(Lj.milliOre, Math.floor(want / 1000));
         Lj.haulCarry = want % 1000;
         if (take > 0) {
-          Lj.milliOre -= take;
-          var credits = Math.floor(take * layerValuePerMilliOre(state, j));
-          state.coins += credits;
-          state.lifetimeEarned += credits;
-          state.stats.soldMilliOre += take;
+          unloadOre(state, j, take, washer);
           state.lift.transitMilliOre = take; // cosmetic hint for renderer
           haulBudget -= take * 1000;
         }
       }
     }
+
+    if (state.ramps) advancePits(state, dtMs, events);
+    if (state.contracts) advanceContracts(state, dtMs, events);
 
     // 3. flare schedule
     if (rs.mechanics.flares) {
@@ -511,7 +1125,10 @@
       }
       if (!state.flare.active && state.tick >= state.flare.nextAt) {
         var unlockedIdxs = [];
-        for (var u = 0; u < state.layers.length; u++) if (state.layers[u].unlocked) unlockedIdxs.push(u);
+        for (var u = 0; u < state.layers.length; u++) {
+          var layer = state.layers[u];
+          if (layer.unlocked && (!layer.ground || layer.ground.active !== null)) unlockedIdxs.push(u);
+        }
         if (unlockedIdxs.length) {
           var r = rngInt(state.rngState, 0, unlockedIdxs.length - 1);
           state.rngState = r.state;
@@ -537,7 +1154,8 @@
       }
     }
 
-    // 5. stats + terminal
+    // 5. research, stats and terminal
+    advanceResearch(state, dtMs, events);
     var rate = totalExtractionRate(state);
     if (rate > state.stats.maxRateMilliOreSec) state.stats.maxRateMilliOreSec = rate;
     checkTerminal(state, events);
@@ -557,11 +1175,13 @@
       var best = -1, bestScore = 0;
       for (var i = 0; i < state.layers.length; i++) {
         var L = state.layers[i];
-        if (!L.unlocked || L.workers >= state.ruleset.workerCapPerLayer) continue;
+        if (!L.unlocked || L.workers >= workerCap(state, i)) continue;
         // skip bins at/past the blocked threshold: a worker there would only
         // produce ore that is instantly clamped at the cap (see comment above).
         if (isBlocked(state, i)) continue;
-        var score = state.ruleset.layerRich[i] * shaftMult(state, i) * state.ruleset.layerValue[i];
+        var score = state.ruleset.geology
+          ? workerRate(state, i) * layerValuePerMilliOre(state, i)
+          : state.ruleset.layerRich[i] * shaftMult(state, i) * state.ruleset.layerValue[i];
         if (score > bestScore) { bestScore = score; best = i; }
       }
       if (best < 0) break;
@@ -574,11 +1194,12 @@
     for (var b = 0; b < state.layers.length; b++) {
       if (state.layers[b].unlocked && isBlocked(state, b)) { anyBlocked = true; break; }
     }
-    var tries = [
-      anyBlocked ? { type: 'upgrade_lift_cap' } : { type: 'hire' },
-      anyBlocked ? { type: 'upgrade_lift_speed' } : { type: 'unlock_layer' },
-      { type: 'hire' }
-    ];
+    var tries = [anyBlocked ? { type: 'upgrade_lift_cap' } : { type: 'hire' }];
+    var next = state.layers[nextLockedLayer(state)];
+    if (anyBlocked) tries.push({ type: 'upgrade_lift_speed' });
+    // Opening deep ground is a player choice because it closes the survey window.
+    else if (!next || !next.ground) tries.push({ type: 'unlock_layer' });
+    tries.push({ type: 'hire' });
     for (var t = 0; t < tries.length; t++) {
       var c = can(state, tries[t]);
       if (c.ok) {
@@ -750,6 +1371,36 @@
     clone: clone,
     isBlocked: isBlocked,
     layerRate: layerRate,
+    layerValuePerMilliOre: layerValuePerMilliOre,
+    workerCap: workerCap,
+    POCKET_COLUMNS: POCKET_COLUMNS,
+    POCKET_COUNT: POCKET_COUNT,
+    WASHER_CAPACITY: WASHER_CAPACITY,
+    WASHER_RATE: WASHER_RATE,
+    WASHER_PREMIUM_PERCENT: WASHER_PREMIUM_PERCENT,
+    PIPE_REQUIRED_PRESSURE: PIPE_REQUIRED_PRESSURE,
+    PIPE_BOOST_PRESSURE: PIPE_BOOST_PRESSURE,
+    PIPE_STRAIN_LIMIT_MS: PIPE_STRAIN_LIMIT_MS,
+    PIPE_STEADY_RATE: PIPE_STEADY_RATE,
+    washerRate: washerRate,
+    BELT_RATE: BELT_RATE,
+    TAILINGS_SAFE: TAILINGS_SAFE,
+    TAILINGS_MAX: TAILINGS_MAX,
+    DUMP_MAX: DUMP_MAX,
+    DUMP_DRAIN: DUMP_DRAIN,
+    crewPace: crewPace,
+    RAMP_COST: RAMP_COST,
+    RAMP_BONUS_PERCENT: RAMP_BONUS_PERCENT,
+    PIT_FILL_COST: PIT_FILL_COST,
+    PIT_INTERVAL_MS: PIT_INTERVAL_MS,
+    CONTRACT_WINDOW_MS: CONTRACT_WINDOW_MS,
+    CONTRACT_OFFER_MS: CONTRACT_OFFER_MS,
+    stampCost: stampCost,
+    upgradeGain: upgradeGain,
+    fixedStep: fixedStep,
+    RESEARCH_PROJECTS: RESEARCH_PROJECTS,
+    RESEARCH_SEATS: RESEARCH_SEATS,
+    researchUnlocked: researchUnlocked,
     liftRate: liftRate,
     liftCapacity: liftCapacity,
     liftCycleMs: liftCycleMs,

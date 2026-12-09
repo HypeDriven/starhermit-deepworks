@@ -15,7 +15,7 @@ until 60 Start shift
 expect Lesson: Hands in the Dark
 frames 5
 click =Start shift
-until 60 Lesson 1/2
+until 60 Step 1/5
 frames 30
 save lesson-step-1
 click =L1
@@ -25,14 +25,21 @@ expect Layer 1
 key ArrowUp 1
 frames 5
 key Enter 1
-until 60 Lesson 2/2
+until 60 Step 2/5
 frames 10
 save lesson-step-2
-until 1200 Lesson complete!
-until 120 Shift ended
+until 1200 Step 3/5
+key KeyH 1
+until 120 Step 4/5
+frames 10
+key Enter 1
+until 120 Step 5/5
+until 1800 Lesson complete!
 frames 30
 save lesson-results
-expect final score
+expect Next: Deeper Pockets
+key Tab 1
+frames 5
 key Tab 1
 frames 5
 key Enter 1

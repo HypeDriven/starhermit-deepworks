@@ -1,0 +1,26 @@
+# viewport 360x780
+until 600 Daily Vein
+frames 15
+touch =Play
+until 150 Choose your shift
+frames 12
+touch Free play at your chosen difficulty
+until 150 Stamp Yard
+frames 12
+touch Stamp Yard
+until 150 Start shift
+frames 12
+touch =Start shift
+until 150 Endless shift
+frames 200
+touch Stamps
+until 150 Stamp shaft level
+save stamps-panel
+touch Save stamp from Layer 1
+frames 20
+touch Stamp onto Layer 2
+frames 20
+save stamps-stamped
+touch =Back to mine
+frames 15
+save stamps-mine

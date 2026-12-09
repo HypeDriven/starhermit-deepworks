@@ -27,13 +27,14 @@ const LEVEL = { music: 0.5, effects: 0.8, ambience: 0.4 };
 export type Cue =
   | "ui_click" | "ui_back" | "error" | "assign" | "unassign" | "hire" | "upgrade" | "unlock_layer" | "claim_flare"
   | "flare_started" | "coin" | "foreman" | "terminal_win" | "terminal_lose" | "undo" | "bin_blocked" | "flare_expired"
-  | "lesson_step" | "shift_start" | "achievement" | "away_return";
+  | "lesson_step" | "shift_start" | "achievement" | "away_return" | "pipe_broken";
 const SAMPLES: Record<Cue, string> = {
   ui_click: "ui-click", ui_back: "ui-back", error: "error-denied", assign: "worker-assign", unassign: "worker-recall",
   hire: "worker-hire", upgrade: "upgrade-complete", unlock_layer: "layer-unlock", claim_flare: "flare-claim",
   flare_started: "flare-warning", coin: "coin-clink", foreman: "foreman-whistle", terminal_win: "shift-victory",
   terminal_lose: "shift-defeat", undo: "undo-swipe", bin_blocked: "bin-blocked", flare_expired: "flare-fizzle",
   lesson_step: "lesson-chime", shift_start: "shift-start", achievement: "achievement-star", away_return: "away-return",
+  pipe_broken: "bin-blocked",
 };
 /** js/audio.js's captions. */
 const CAPTIONS: Partial<Record<Cue, string>> = {
@@ -43,6 +44,7 @@ const CAPTIONS: Partial<Record<Cue, string>> = {
   terminal_lose: N("Run ended"), undo: N("Undone"), bin_blocked: N("Bin full — transport is the bottleneck"),
   flare_expired: N("Seam flare faded"), lesson_step: N("Lesson step complete"), shift_start: N("Shift started"),
   achievement: N("Achievement unlocked"), away_return: N("Welcome back"),
+  pipe_broken: N("Pipe burst. The washer has stopped."),
 };
 const INTERFACE = new Set<Cue>(["ui_click", "ui_back"]);
 

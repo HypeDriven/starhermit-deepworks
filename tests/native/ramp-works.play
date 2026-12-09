@@ -1,0 +1,25 @@
+# viewport 360x780
+until 600 Daily Vein
+frames 15
+touch =Play
+until 150 Choose your shift
+frames 12
+touch Free play at your chosen difficulty
+until 150 Ramp Works
+frames 12
+touch Ramp Works
+until 150 Start shift
+frames 12
+touch =Start shift
+until 150 Endless shift
+frames 200
+touch Ramps
+until 150 Next pit in
+save ramps-panel
+touch Dig ramp on Layer 1
+until 150 Layer 1
+expect Ramp
+save ramps-dug
+touch =Back to mine
+frames 15
+save ramps-mine

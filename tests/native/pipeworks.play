@@ -1,0 +1,46 @@
+# viewport 390x844
+until 600 Daily Vein
+frames 15
+touch =Play
+until 150 Choose your shift
+frames 12
+touch Free play at your chosen difficulty
+until 150 Pipeworks
+frames 12
+touch Pipeworks
+until 150 Start shift
+frames 12
+touch =Start shift
+until 150 Endless shift
+frames 200
+touch =Washer
+until 150 Build washer
+touch Build washer
+until 150 Install pipe
+touch Install pipe
+until 150 Too low to wash
+expect Select Steady to start washing.
+save pipeworks-low
+touch =Steady
+until 150 0.7 ore/s
+frames 120
+touch =Boost
+until 150 1.0 ore/s
+save pipeworks-boost
+until 550 Select Steady now to prevent a burst.
+save pipeworks-critical
+until 650 Repair pipe
+expect Pipe burst. The washer has stopped.
+save pipeworks-burst
+touch =Back to mine
+until 150 ⚠ Washer
+save pipeworks-warning
+touch ⚠ Washer
+until 150 Repair pipe
+touch Repair pipe
+until 150 0.7 ore/s
+expect Washed ore sold
+save pipeworks-repaired
+touch =Back to mine
+frames 15
+save pipeworks-mine

@@ -21,14 +21,14 @@ key ArrowDown 1
 frames 3
 key KeyH 1
 frames 30
-expect 1/3
+expect 1 idle
 click Toggle actions
 until 30 Foreman's Panel
 frames 10
 save practice-panel
 click + Assign
 frames 10
-expect 0/3
+expect 0 idle
 key KeyZ 1
 frames 10
 expect Undone

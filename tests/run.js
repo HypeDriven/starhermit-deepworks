@@ -20,6 +20,93 @@ function section(s) { console.log('—', s); }
 
 const CS = R.COIN_SCALE;
 
+section('deep survey and shaft geology');
+{
+  const entry = C.PRACTICE_DIFFICULTIES.find((item) => item.id === 'deep-survey');
+  const content = { id: 'practice-deep-survey', seed: 1729, overrides: entry.overrides };
+  const run = S.createRun(content, 'practice', { buildState: C.buildState });
+  const state = run.state;
+  const act = (type, layer, pocket) => S.dispatch(run, { type, layer, pocket });
+  const vein = state.layers[2].ground.vein;
+  const front = vein - R.POCKET_COLUMNS;
+  ok(vein >= 3 && vein < 6, 'seed fixes the vein in the back row');
+  eq(act('survey_layer', 3).reason, R.REASONS.NOT_NEXT_LAYER, 'cannot survey past the next sealed layer');
+  eq(act('survey_layer', 2).events[0].pocket, vein, 'survey locates the vein before opening its layer');
+  const remaining = state.coins;
+  eq(act('survey_layer', 2).reason, R.REASONS.ALREADY_SURVEYED, 'cannot pay for an existing survey again');
+  eq(state.coins, remaining, 'repeat survey costs nothing');
+  eq(act('unlock_layer').ok, true, 'the surveyed layer opens normally');
+  eq(act('dig_pocket', 2, vein).reason, R.REASONS.POCKET_UNREACHABLE, 'rear pocket requires its front pocket');
+  eq(act('unassign', 0).ok, true, 'a worker is available to transfer');
+  eq(act('assign', 2).ok, true, 'worker can be assigned before digging');
+  eq(R.layerRate(state, 2), 0, 'uncut deep layer does not produce ore');
+  eq(act('dig_pocket', 2, front).ok, true, 'front pocket can be excavated');
+  const ordinaryPrice = R.layerValuePerMilliOre(state, 2);
+  S.tick(run, 3000);
+  ok(state.layers[2].milliOre > 0, 'ordinary ore is buffered');
+  const originalCargoValue = state.layers[2].ground.oreValue;
+  eq(act('dig_pocket', 2, vein).ok, true, 'the reported vein can be dug from its front pocket');
+  ok(R.layerValuePerMilliOre(state, 2) > ordinaryPrice, 'the deeper vein commands a better haul price');
+  eq(state.layers[2].ground.oreValue, originalCargoValue, 'changing the face never reprices buffered ore');
+  S.tick(run, 3000);
+  act('end_run');
+  const replayed = S.replay(content, run.log, { buildState: C.buildState });
+  eq(replayed.hash, R.hashState(state), 'geology commands and hauling replay exactly');
+  eq(R.hashState(R.deserialize(R.serialize(state))), R.hashState(state), 'new layers and current pocket survive save and load');
+}
+{
+  const terrain = R.createState(44, { geology: true, startUnlocked: 4, startCoins: 2000 * CS });
+  terrain.layers[1].workers = 1;
+  const wetRate = R.layerRate(terrain, 1);
+  R.applyCommand(terrain, { type: 'upgrade_shaft', layer: 1 });
+  ok(R.layerRate(terrain, 1) > wetRate * 1.8, 'upgrading a wet shaft drains it as well as improving extraction');
+  eq(R.workerCap(terrain, 2), 2, 'narrow shaft starts with room for two workers');
+  R.applyCommand(terrain, { type: 'upgrade_shaft', layer: 2 });
+  eq(R.workerCap(terrain, 2), 3, 'shaft upgrade makes space for another worker');
+  eq(R.layerValuePerMilliOre(terrain, 3), 5.25, 'rich shaft commands a 25 percent premium');
+  const archived = R.deserialize(R.serialize(R.createState(44)));
+  eq(archived.layers[2].ground, undefined, 'old saves keep their flat layers');
+  eq(archived.layers[1].trait, undefined, 'old saves keep their original rates');
+}
+
+section('ore washer');
+{
+  const entry = C.PRACTICE_DIFFICULTIES.find((item) => item.id === 'ore-processing');
+  const content = { id: 'practice-ore-processing', seed: 1729, overrides: entry.overrides };
+  const run = S.createRun(content, 'practice', { buildState: C.buildState });
+  const state = run.state;
+  const washer = state.processing;
+  const purchase = { type: 'buy_washer' };
+  const rawRun = R.clone(state);
+  R.advance(rawRun, 10000);
+  eq(rawRun.processing.washedMilliOre, 0, 'unbuilt washer leaves lift sales raw');
+  eq(R.can(R.createState(1729), purchase).reason, R.REASONS.MECHANIC_DISABLED, 'earlier modes have no washer');
+  eq(R.can(R.createState(1729, { processing: true, startCoins: 0 }), purchase).reason, R.REASONS.INSUFFICIENT_FUNDS, 'washer requires credits');
+
+  const initialCoins = state.coins;
+  const cost = R.can(state, purchase).cost;
+  eq(S.dispatch(run, purchase).ok, true, 'operator can build the washer');
+  eq(state.coins, initialCoins - cost, 'washer debits its quoted price');
+  eq(R.can(state, purchase).reason, R.REASONS.ALREADY_OWNED, 'washer can only be bought once');
+  S.tick(run, 100);
+  ok(washer.milliOre > 0, 'the first hoisted load enters the washer bin');
+  eq(state.stats.soldMilliOre, 0, 'the first load has not been washed or sold');
+  S.tick(run, 9900);
+  eq(washer.milliOre, R.WASHER_CAPACITY, 'washer bin stays within its capacity under heavy haul');
+  eq(washer.washedMilliOre, R.WASHER_RATE * 9.9, 'washer sells processed ore at its rated throughput');
+  ok(state.stats.soldMilliOre > washer.washedMilliOre, 'loads overflowing the buffer also sell raw');
+  eq(state.stats.soldMilliOre + washer.milliOre, rawRun.stats.soldMilliOre, 'every lifted ore is sold or still in the washer');
+  ok(state.lifetimeEarned > rawRun.lifetimeEarned, 'the processing premium pays more even with ore still in the bin');
+  const restored = R.deserialize(R.serialize(state));
+  eq(R.hashState(restored), R.hashState(state), 'a save keeps queued ore, its value, and fractional payout');
+  R.advance(restored, 100);
+  S.tick(run, 17);
+  S.tick(run, 83);
+  eq(R.hashState(restored), R.hashState(state), 'resuming drains the restored washer exactly once');
+  S.dispatch(run, { type: 'end_run' });
+  eq(S.replay(content, run.log, { buildState: C.buildState }).hash, R.hashState(state), 'washer builds and sales replay exactly');
+}
+
 // ---------------------------------------------------------- legal actions ---
 section('legal actions & invalid reasons');
 {

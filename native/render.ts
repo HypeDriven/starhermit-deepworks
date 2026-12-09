@@ -36,6 +36,7 @@ import {
 } from "starhermit:scene";
 import { OffscreenCanvas } from "starhermit:canvas";
 import { R, type State, type Theme } from "./classic.ts";
+import { R as Rules } from "./classic.ts";
 import type { Look } from "./quality.ts";
 
 loadClassic("js/lift.js");
@@ -216,10 +217,10 @@ const backGeo = new PlaneGeometry((W - CONFIG.shaftWidth) / 2 - 0.1, H);
 const lockedGeo = new BoxGeometry(W, CONFIG.spacing * 0.98, D);
 const crystalGeo = new OctahedronGeometry(0.3, 0);
 crystalGeo.scale(0.55, 1.7, 0.55); // elongated shard
-const workerGeo = new ConeGeometry(0.16, 0.52, 6);
-workerGeo.translate(0, 0.26, 0); // base at y=0
-const helmetGeo = new SphereGeometry(0.075, 8, 6);
-helmetGeo.translate(0.05, 0.5, 0.1); // lamp on the brow, facing the viewer
+const workerGeo = new ConeGeometry(0.26, 0.8, 6);
+workerGeo.translate(0, 0.4, 0); // base at y=0
+const helmetGeo = new SphereGeometry(0.15, 10, 8);
+helmetGeo.translate(0.04, 0.82, 0.08); // lamp on the brow, facing the viewer
 const binFrameGeo = new BoxGeometry(0.85, CONFIG.binHeight + 0.25, 0.55);
 const binFillGeo = new BoxGeometry(0.58, 1, 0.36);
 binFillGeo.translate(0, 0.5, 0); // grows upward from its base
@@ -277,8 +278,17 @@ interface LayerRec {
   dustPos: Float32Array; dustSeed: { x: number; z: number; y: number; speed: number; phase: number; amp: number }[];
   dustCount: number; dustPlaced: boolean; workerOffsets: { x: number; z: number; phase: number }[];
   binFill: Mesh; binFillMat: MeshStandardMaterial; warnCap: Mesh; lamp: PointLight; selLift: Spring; workerMat: MeshStandardMaterial;
+  pockets?: Mesh[];
+  water?: Mesh;
 }
 const layers: LayerRec[] = [];
+const pocketGeo = new BoxGeometry(1.24, 0.64, 0.82);
+const pocketRock = new MeshStandardMaterial({ color: 0x625550, roughness: 0.9 });
+const pocketVein = new MeshStandardMaterial({ color: 0xf3b64e, emissive: 0xbd6819, emissiveIntensity: 0.6, roughness: 0.55 });
+const emptyPocket = new MeshStandardMaterial({ color: 0x1a1720, roughness: 1 });
+const workingPocket = new MeshStandardMaterial({ color: 0x53a985, emissive: 0x226a5d, emissiveIntensity: 0.85, roughness: 0.65 });
+const waterGeo = new BoxGeometry(4.6, 0.065, 1.6);
+const waterMat = new MeshStandardMaterial({ color: 0x247985, emissive: 0x16444a, emissiveIntensity: 0.6, roughness: 0.22 });
 const halfBack = (W - CONFIG.shaftWidth) / 2;
 for (let i = 0; i < CONFIG.maxLayers; i++) {
   const g = new Group();
@@ -347,7 +357,7 @@ for (let i = 0; i < CONFIG.maxLayers; i++) {
   warnCap.visible = false;
   interior.add(warnCap);
   // Worker figures: instanced cones with deterministic offsets.
-  const workerMat = new MeshStandardMaterial({ color: pig(theme.accent), roughness: 0.7, metalness: 0.2 });
+  const workerMat = new MeshStandardMaterial({ color: pig(0x7fd4ff), roughness: 0.7, metalness: 0.2 });
   const workers = new InstancedMesh(workerGeo, workerMat, CONFIG.workerSlots);
   workers.frustumCulled = false;
   workers.castShadow = true;
@@ -389,6 +399,37 @@ for (let i = 0; i < CONFIG.maxLayers; i++) {
     group: g, baseY, interior, sealed, seamMat: seamPlain, seamPlain, seamGloss, crystals, workers, helmets, dust, dustPos, dustSeed,
     dustCount: 0, dustPlaced: false, workerOffsets: offsets, binFill, binFillMat, warnCap, lamp, selLift: { v: 0, w: 0 }, workerMat,
   });
+}
+
+function updateGround(rec: LayerRec, layer: State["layers"][number]): void {
+  if (layer.trait === "wet" && !rec.water) {
+    rec.water = new Mesh(waterGeo, waterMat);
+    rec.water.position.set(-4.15, -H / 2 + 0.09, 0.25);
+    rec.interior.add(rec.water);
+  }
+  if (rec.water) rec.water.visible = layer.trait === "wet" && layer.shaftLevel === 0;
+  if (!layer.ground) {
+    if (rec.pockets) for (const cube of rec.pockets) cube.visible = false;
+    return;
+  }
+  if (!rec.pockets) {
+    rec.pockets = [];
+    for (let p = 0; p < R.POCKET_COUNT; p++) {
+      const cube = new Mesh(pocketGeo, pocketRock);
+      const rear = p >= R.POCKET_COLUMNS;
+      cube.position.set(-6 + (p % R.POCKET_COLUMNS) * 1.44, rear ? 0.36 : -0.41, rear ? -0.85 : -0.36);
+      rec.interior.add(cube);
+      rec.pockets.push(cube);
+    }
+  }
+  for (const [p, cube] of rec.pockets.entries()) {
+    const dug = (layer.ground.dug & (1 << p)) !== 0;
+    const active = layer.ground.active === p;
+    const surveyedVein = layer.ground.surveyed && layer.ground.vein === p;
+    cube.visible = true;
+    cube.scale.z = dug ? 0.16 : 1;
+    cube.material = active ? workingPocket : dug ? emptyPocket : surveyedVein ? pocketVein : pocketRock;
+  }
 }
 
 // ------------------------------------------------- selection treatment ---
@@ -559,6 +600,7 @@ export function setSnapshot(state: State, dtSec: number): void {
     springStep(rec.selLift, selectedLayer === i ? CONFIG.selectLift : 0, dt, CONFIG.springW);
     rec.group.position.y = rec.baseY + rec.selLift.v;
     if (!unlocked || !L) continue;
+    updateGround(rec, L);
     // Seam glow: a subtle idle pulse; a strong pulse while flaring.
     rec.seamMat.emissiveIntensity = flareLayer === i
       ? (reducedMotion ? 1.4 + 0.4 * Math.sin(time * 4) : 1.7 + 0.8 * Math.sin(time * 9))
@@ -588,7 +630,9 @@ export function setSnapshot(state: State, dtSec: number): void {
     rec.helmets.count = lamps ? wc : 0;
     for (let w2 = 0; w2 < wc; w2++) {
       const off = rec.workerOffsets[w2]!;
-      m4.makeTranslation(off.x, floorY + bobAmp * Math.sin(time * 3 + off.phase), off.z);
+      // Each miner swings into the rock and recovers; a full bin leaves them standing.
+      const swing = reducedMotion || Rules.isBlocked(state, i) ? 0 : Math.max(0, Math.sin(time * 7 + off.phase));
+      m4.makeRotationZ(-0.55 * swing * swing).setPosition(off.x, floorY + bobAmp * swing, off.z);
       rec.workers.setMatrixAt(w2, m4);
       if (lamps) rec.helmets.setMatrixAt(w2, m4);
     }
@@ -609,6 +653,16 @@ export function setSnapshot(state: State, dtSec: number): void {
       }
       rec.dust.geometry.attributes.position!.needsUpdate = true;
       rec.dustPlaced = true;
+    }
+  }
+  // Crews at work throw rock chips; a full bin stops them, so a bottleneck is visible.
+  if (dt > 0 && !reducedMotion) {
+    for (let i = 0; i < layerCount; i++) {
+      const L = state.layers[i]!;
+      if (!L.unlocked || L.workers <= 0 || Rules.isBlocked(state, i)) continue;
+      if (Math.random() < dt * Math.min(L.workers, 5) * 1.2) {
+        spawnBurst((Math.random() - 0.5) * 4.5, layers[i]!.group.position.y - H / 2 + 0.4, 0.8, 22, theme.seamHot, 1.6, 0.5, 0.3);
+      }
     }
   }
   // The selection rim and grounded ring follow the selected layer.
@@ -812,7 +866,7 @@ export function setTheme(th: Theme): void {
   hemiLight.groundColor.copy(lin(theme.rockDark));
   (scene.fog as Fog).color.copy(lin(theme.fog));
   for (const rec of layers) {
-    rec.workerMat.color.copy(pig(theme.accent));
+    rec.workerMat.color.copy(pig(0x7fd4ff));
     for (const m of [rec.seamPlain, rec.seamGloss]) { m.color.copy(pig(theme.seam)); m.emissive.copy(pig(theme.seam)); }
     rec.lamp.color.copy(lin(theme.seam));
   }

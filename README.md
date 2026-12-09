@@ -25,7 +25,7 @@ Run `npm run package` after every change and commit `index.html` and
 - **Learn** — 5 interactive lessons; each rule is introduced by doing it.
 - **Journey** — 40 authored stages with par times, stars, and mastery stages.
 - **Daily Vein** — one shared seed + ruleset per UTC day; server-validated scores when hosted.
-- **Practice** — 4 difficulties, endless, undo allowed, unranked; survives page reloads with capped away-simulation ("while you were away" summary).
+- **Practice** — ten presets (including **Tailings Shift**: mining makes waste, and a pile past the safe limit slows the crew until you build dumps or a filter) with undo and capped away simulation. Choose **Deep Survey** to prospect sealed layers and excavate ore pockets, or **Ore Processing** to sell washed ore at a premium. **Pipeworks** adds water pressure and repairs. In **Conveyor Run**, choose a seam for the belt and use the lift for the others. **Research Shift** lets you move miners off production to unlock equipment or deeper seams.
 - **Challenge** — 6 constrained variants (move limits, sprints, restricted tools).
 - **Score chase** — daily + all-time boards (validated when hosted, casual locally).
 

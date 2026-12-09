@@ -4,7 +4,7 @@
   "description": "Deepworks — an idle optimization game in a layered underground mine, on the StarHermit engine.",
   "scripts": {
     "test": "npm run test:unit && npm run test:native",
-    "test:unit": "node tests/run.js && node --test tests/save.test.mjs tests/i18n.test.mjs",
+    "test:unit": "node tests/run.js && node --test tests/save.test.mjs tests/tailings.test.mjs tests/yard.test.mjs tests/i18n.test.mjs",
     "test:native": "node tests/native.mjs",
     "test:browser": "node tools/browser-play.mjs .",
     "package": "node tools/package-web.mjs",

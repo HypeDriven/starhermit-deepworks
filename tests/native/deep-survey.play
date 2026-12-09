@@ -1,0 +1,49 @@
+# viewport 390x844
+until 600 Daily Vein
+frames 15
+touch =Play
+until 150 Choose your shift
+frames 12
+touch Free play at your chosen difficulty
+until 150 Deep Survey
+frames 12
+touch Deep Survey
+until 150 Start shift
+frames 12
+touch =Start shift
+until 150 Endless shift
+frames 200
+touch =Geology
+until 150 Survey Layer 3
+frames 12
+touch Survey Layer 3
+until 150 Rich vein at pocket
+frames 12
+touch Open Layer 3
+until 150 Dig a front pocket
+frames 12
+touch Pocket 1
+until 150 Working pocket 1
+expect 2.60 credits per ore
+touch =Previous layer
+until 150 Wet shaft
+expect Water slows extraction
+touch =Previous layer
+until 150 Stable shaft
+frames 10
+touch =− Recall
+frames 10
+touch =Next layer
+until 150 Wet shaft
+frames 10
+touch =Next layer
+until 150 Narrow shaft
+frames 10
+touch =Assign crew
+until 150 Crew 1/2
+expect 3.8/s
+frames 14
+save deep-survey-crew
+touch =Back to mine
+frames 20
+save deep-survey-mine

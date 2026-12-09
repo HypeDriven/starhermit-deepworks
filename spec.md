@@ -6,7 +6,7 @@
 
 **Pitch:** Crew a layered mine, feed one overworked lift, find the bottleneck, fix it, automate — and keep earning while you're away.
 **Genre:** idle optimization / throughput puzzle. **Players:** 1 (asynchronous daily score comparison). **Session:** 2–4 min lessons, 3–20 min journey stages, 15 min daily, endless practice.
-**Platforms:** a StarHermit engine script game (engine 1.55.0, host API 1.55, `engine.minor=55`): played natively by the StarHermit client and in desktop and mobile browsers (portrait and landscape) by the engine's web runtime, from one package.
+**Platforms:** a StarHermit engine script game (engine 1.57.0, host API 1.57, `engine.minor=57`): played natively by the StarHermit client and in desktop and mobile browsers (portrait and landscape) by the engine's web runtime, from one package.
 **Rendering:** a `starhermit:scene` diorama of a vertical mine cross-section under a `starhermit:ui` HUD; every action is also a button in the HUD.
 
 | Path | Role |
@@ -44,7 +44,7 @@
 
 **Target player:** someone who likes incremental/optimization games but wants a bounded, replayable session with a score that means something — plus an endless mode for the idle fantasy.
 
-**First 60 seconds:** Boot shows a progress meter with mine-flavoured status lines, then the title with key art, a live attract mine (Journey stage 1 replays behind the panel, reset every 300 s) and one dominant Play button. Play → "Choose your shift" cards (each states duration and ranked/casual). Learn is the intended first stop: lesson 1 "Hands in the Dark" starts with one idle worker and a banner "Assign them to Layer 1 (tap the layer, then Assign — or press A)"; every lesson step is completed by performing the real command (`main.js lessonCheckCommand`/`lessonCheckEarn`), and lessons unlock in order. Outside Learn, every run opens with a 1.8 s countdown (sim held), an objective line in the HUD, a Shift Report rail whose last line always names the next useful action (`ui.js bottleneckHint`), and disabled buttons that explain why (`reasonText`) in their tooltip.
+**First 60 seconds:** Boot shows a progress meter with mine-flavoured status lines, then the title with key art, a live attract mine (Journey stage 1 replays behind the panel, reset every 300 s) and one dominant Play button. A player with no history (no saved shift, run, lesson or stage) instead gets a dominant "Start the first lesson" button that opens lesson 1 in the mine, with Play beside it as a secondary button. Play → "Choose your shift" cards (each states duration and ranked/casual). Learn is the intended first stop: lesson 1 "Hands in the Dark" starts with one idle worker and a banner "Assign them to Layer 1 (tap the layer, then Assign — or press A)"; every lesson step is completed by performing the real command (`main.js lessonCheckCommand`/`lessonCheckEarn`), and lessons unlock in order. Outside Learn, every run opens with a 1.8 s countdown (sim held), an objective line in the HUD, a Shift Report rail whose last line always names the next useful action (`ui.js bottleneckHint`), and disabled buttons that explain why (`reasonText`) in their tooltip.
 
 **Session shape:** pick content → setup screen (seams, goal, time limit, par, mechanics, seed, ranked badge) → countdown → play (assign/hire/upgrade/unlock, claim flares) → terminal → results with a component breakdown, stars, best/achievement lines, board rank, and "Next" or "Retry".
 
@@ -97,7 +97,7 @@ Player commands are applied between slices (`session.dispatch` flushes pending a
 
 ### 4.7 Scoring (`score`) — all integers in milli-credits
 `total = earned + depthBonus + flares + timeBonus`, where `earned = lifetimeEarned` (sales **and** flare payouts), `depthBonus = unlockedCount × 250 credits`, `flares = flareEarned` (so flare credits count in both `earned` and `flares`), `timeBonus = (par − tick) × 5 credits` only when the run is won with a goal and `tick < par`. `efficiencyPermille = sold / (sold + ore still in bins)` is displayed ("Lift efficiency") but not summed.
-**Worked example** (Journey 1 "First Shift", goal earn 500, par 220 s): finish at tick 180 with lifetimeEarned 500.4 credits, 2 layers open, flares disabled → earned 500,400 + depth 500,000 + flares 0 + time (220−180)×5,000 = 200,000 → total 1,200,400 milli, shown as "1,200"; stars = 3 (tick ≤ par).
+**Worked example** (Journey 1 "First Shift", goal earn 500, par 120 s): finish at tick 90 with lifetimeEarned 500.4 credits, 2 layers open, no flare claimed → earned 500,400 + depth 500,000 + flares 0 + time (120−90)×5,000 = 150,000 → total 1,150,400 milli, shown as "1,150"; stars = 3 (tick ≤ par).
 
 ### 4.8 Ordering and tie-breaks
 `compareRuns`: terminal before non-terminal, won before lost, higher total, fewer invalid actions, lower tick. Server boards (`server.js sortBoard`): score desc, authoritative `durationSec` asc (replayed `state.tick`), earlier submission.
@@ -115,11 +115,33 @@ Undo exists only in Practice (`session.canUndo`): the pre-command state is seria
 | Learn | 5 lessons (`LESSONS`): Hands in the Dark, Deeper Pockets, The Lift Is the Limit, Seam Flares, Going Deep | last step done → `end_run` (won) | no | Sequential unlock (`profile.lessons`); no countdown; flares/foreman enabled per lesson |
 | Journey | 40 stages in 8 blocks of 5 (extraction, transport, depth, automation, scarcity, rate targets, long hauls, combined); every 5th is a mastery stage | goal earn/depth/rate, no time limit | no | Sequential unlock; stars 3/2/1 at ≤ par / ≤ 1.5× par / any; "Next" button chains stages |
 | Daily Vein | `dailyInfo(date)`: 4–6 layers, 1–2 open, 2–4 workers, 100–400 credits, lift 5–10k / 3.5–6 s, hire 40–90, unlock 150–400, flares 25–45…50–90 s, random theme; goal type from [earn, earn, rate, depth] calibrated to 65% of the greedy bot's earnings / 80% of its peak rate / its depth | 900 s limit, par 720 | yes | Same seed for everyone; signed in, the score goes to the platform high-score board, otherwise to the local casual board; profile keeps best per day |
-| Practice | Prospector / Miner / Foreman / Overseer overrides, random seed, endless | `end_run` from pause menu | no | Undo, autosave every 10 s, resume banner with capped away sim |
+| Practice | Prospector, Miner, Foreman, Overseer, Deep Survey, Ore Processing, Pipeworks, Conveyor Run, Research Shift, Tailings Shift, Ramp Works, Contract Shift, and Stamp Yard. Random seed, endless. | `end_run` from pause menu | no | Undo, autosave every 10 s, resume banner with capped away sim |
 | Challenge | Ten-Minute Sprint (600 s, no goal), Hundred Moves (100 commands, earn 100k), Muscle and Bone (no lift upgrades), Half Crew (cap 2), Dropped at Depth (start at layer 4, tiny lift), Flare Frenzy (8–14 s flares, ×60 bonus, tiny bins) | per entry | no | Best score per challenge in profile |
 | Score Chase | opens Leaderboards (offline: daily / all-time casual boards; signed in: the platform high-score board) | — | — | Card on the mode grid |
 
+A lesson's setup card shows only its name and aim. Lesson 1 is a five-step loop (assign, earn 10, hire, assign, earn 50) with a 4 ore/s lift, so each action visibly raises income. A finished lesson shows "Lesson complete!" with the winning art, no score sheet, and a primary Next button to the following lesson (after the fifth, Journey stage 1). In the side panel, the hire, shaft, lift capacity and lift speed buttons show the price and the credits per second the purchase adds to income right now (+0.0/s when something else is the bottleneck).
+
+While a shift runs, each seam with a working crew throws rock chips (a full bin stops them; off with reduced motion), sales rise from the head of the mine as "+N" pops, and the HUD crew chip reads "N idle". A Journey shift shows the stars still on offer and the time left to earn them under the objective. A lesson step also counts an action the player already took earlier in that lesson. The key art and result art are listed in `engine.textures.exact`, so they load as plain WebP.
+
+Miners are hi-vis figures that swing at the rock while their bin has room. Among hire, shaft and the two lift upgrades, the purchase adding the most income per credit is marked ▲ in the side panel and the phone tray; the tray shows each gain, carries both lift upgrades, and wraps into two rows past three buttons. While an idle worker has a free seam, hiring shows +0.0/s and is not recommended, and a purchase adding no income right now is dimmed. The HUD objective cell shows extraction against lift capacity (accented while the lift is the limit) and, on a replayed Journey stage, the best time. Journey stages 1–3 have par 2:00, 4:00 and 5:30. Journey stages 1–3 have seam flares every 12–18 s. While a drawer is open on a narrow window the layer labels, pops and lesson card give way to it.
+
 Progression: profile mastery XP per run = 10 + 15 if won + min(25, floor(total / 5,000 credits)); level thresholds start at 50 XP and grow ×1.25 (max level 50). Five achievements (`UI.ACHIEVEMENTS`, keys mirrored in `server.js`): `first_completion`, `mechanic_mastery` (all lessons), `streak_7` (7 distinct daily days), `deep_milestone` (six seams open), `long_haul` (10 M career credits). Content validators (`validateContent`) prove every entry has a legal opening, a bounded end, an analytically reachable goal, and no soft lock after 5 min of greedy play; `tests/run.js` checks 30 upcoming dailies.
+
+Pipeworks adds a pump and pipe to the practice washer. Low pressure leaves the washer idle. Steady washes 0.7 ore/s and Boost washes 1.0 ore/s. Each second on Boost adds one second of strain, which either lower setting reduces at the same rate. At eight seconds of strain the pipe bursts. The washer holds its queued ore and new loads sell raw until the player repairs the pipe. Repairs restore Steady pressure. Pipe state and commands persist through saves, undo, and replay.
+
+Tailings Shift (Practice) makes 30 milli-tailings per 100 milli-ore mined (10 with a filter). Above a 30-ore safe pile the crew pace falls linearly from 100% to 40% at 90 ore. Up to three dumps (40 credits each) cart away 0.5 ore/s apiece; a 70-credit filter cuts new tailings to a third. The pile, dumps and filter persist through saves, undo and replay; other modes carry no waste state.
+
+Ramp Works (Practice) starts with three open seams, geology, and the conveyor. The Ramps panel digs a 45-credit ramp on any open seam (trucks reach the seam: +30% output). Every 45 seconds a pit opens on one open seam that has a ramp, or on the belt seam, rotating between candidates. A pit stops that seam's output and, on the belt seam, the belt, until the player fills it for 18 credits. The panel shows the time to the next pit; the HUD button shows a warning while a pit is open.
+
+Contract Shift (Practice) has geology and the washer. After 20 quiet seconds a surface buyer offers a contract: 12, 16, or 20 ore of washed ore, paid as a bonus of 150% of the best open seam's raw value on top of the open sale. An offer waits 25 seconds. Accepting starts a 60-second window; washed ore counted from the moment of acceptance fills the contract. The Contracts panel shows progress, time left, and the filled, missed, and earnings totals. A missed contract costs nothing except the bonus.
+
+Stamp Yard (Practice) has three open seams, geology, and ramps. The Stamps panel saves one seam's shaft level and ramp as the stamp, then stamps it onto another open seam for 70% of the hand-bought price of the missing shaft levels and ramp. A seam with an open pit is not clear: stamping is refused until it is filled, and a seam that already matches the stamp is refused.
+
+Ramp, contract, and stamp state persists through saves, undo, and replay; other modes carry none of it. The three panels, their buttons, and their messages are localized in every shipped locale.
+
+Conveyor Run starts with two crews on Layer 1 and one on wet Layer 2. The player can buy a 1.8 ore/s conveyor for 55 credits and route it to any open seam. The belt sells its ore at the surface and the lift serves every other seam, deepest first. The player can reroute or pause the belt at any time. Each route shows estimated mine-wide credits per second from current crew, ore grade, and capacity. The belt route and sales persist through saves, undo, and replay.
+
+Research Shift begins with the washer, conveyor, and deeper shaft purchases locked. One or two miners at the bench contribute one second of work per second per person. The washer needs five, the conveyor needs six and a half, and deeper shafts need eight. The player can recall a miner or switch projects without losing work. Researchers return to their source crews when the project finishes, or to the idle pool if their seam is full. The unlocks and assignments persist through saves, undo, and replay.
 
 ## 6. Controls and interaction
 
@@ -228,7 +250,7 @@ Nine locales ship: **en-US, en-GB, es-419, es-ES, de-DE, fr-FR, fr-CA, pt-BR, it
 
 ## 12. StarHermit integration
 
-`starhermit.txt`: `name=Deepworks`, `description`, `owner`, `server=score-script.js`, `cover=cover.jpg`, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, `engine.capabilities=platform,storage,clipboard`, `control.*` lines for `up`, `down`, `assign`, `unassign`, `hire`, `shaft`, `liftcap`, `liftspeed`, `unlock`, `flare`, `foreman`, `undo`, `pause` (action names are lowercase now: a player's old rebinds of `liftCap`/`liftSpeed`, and every old SDK binding override, start from the defaults again), `engine.group.*` headings and `engine.gamepad.*` defaults.
+`starhermit.txt`: `name=Deepworks`, `description`, `owner`, `server=score-script.js`, `cover=cover.jpg`, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.57.0`, `engine.minor=57`, `engine.capabilities=platform,storage,clipboard`, `control.*` lines for `up`, `down`, `assign`, `unassign`, `hire`, `shaft`, `liftcap`, `liftspeed`, `unlock`, `flare`, `foreman`, `undo`, `pause` (action names are lowercase now: a player's old rebinds of `liftCap`/`liftSpeed`, and every old SDK binding override, start from the defaults again), `engine.group.*` headings and `engine.gamepad.*` defaults.
 
 All platform I/O is the runtime's modules (`native/platform.ts`):
 
@@ -298,9 +320,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.57.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.57.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -312,4 +334,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+StarHermit 1.57.0 runs the game with Auto and Custom graphics in engine Options. Auto can use a device recommendation during a platform session. Custom lets players tune render scale and visual effects within the game's quality budget.
