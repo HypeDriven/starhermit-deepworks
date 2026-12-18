@@ -6,7 +6,7 @@
 
 **Pitch:** Crew a layered mine, feed one overworked lift, find the bottleneck, fix it, automate — and keep earning while you're away.
 **Genre:** idle optimization / throughput puzzle. **Players:** 1 (asynchronous daily score comparison). **Session:** 2–4 min lessons, 3–20 min journey stages, 15 min daily, endless practice.
-**Platforms:** a StarHermit engine script game (engine 1.71.0, host API 1.70, `engine.minor=70`): played natively by the StarHermit client and in desktop and mobile browsers (portrait and landscape) by the engine's web runtime, from one package.
+**Platforms:** a StarHermit engine script game (engine 1.72.0, host API 1.71, `engine.minor=71`): played natively by the StarHermit client and in desktop and mobile browsers (portrait and landscape) by the engine's web runtime, from one package.
 **Rendering:** a `starhermit:scene` diorama of a vertical mine cross-section under a `starhermit:ui` HUD; every action is also a button in the HUD.
 
 | Path | Role |
@@ -250,7 +250,7 @@ Nine locales ship: **en-US, en-GB, es-419, es-ES, de-DE, fr-FR, fr-CA, pt-BR, it
 
 ## 12. StarHermit integration
 
-`starhermit.txt`: `name=Deepworks`, `description`, `owner`, `server=score-script.js`, `cover=cover.jpg`, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.71.0`, `engine.minor=70`, `engine.capabilities=platform,storage,clipboard`, `control.*` lines for `up`, `down`, `assign`, `unassign`, `hire`, `shaft`, `liftcap`, `liftspeed`, `unlock`, `flare`, `foreman`, `undo`, `pause` (action names are lowercase now: a player's old rebinds of `liftCap`/`liftSpeed`, and every old SDK binding override, start from the defaults again), `engine.group.*` headings and `engine.gamepad.*` defaults.
+`starhermit.txt`: `name=Deepworks`, `description`, `owner`, `server=score-script.js`, `cover=cover.jpg`, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.72.0`, `engine.minor=71`, `engine.capabilities=platform,storage,clipboard`, `control.*` lines for `up`, `down`, `assign`, `unassign`, `hire`, `shaft`, `liftcap`, `liftspeed`, `unlock`, `flare`, `foreman`, `undo`, `pause` (action names are lowercase now: a player's old rebinds of `liftCap`/`liftSpeed`, and every old SDK binding override, start from the defaults again), `engine.group.*` headings and `engine.gamepad.*` defaults.
 
 All platform I/O is the runtime's modules (`native/platform.ts`):
 
@@ -320,9 +320,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.71.0
+## Engine 1.72.0
 
-Browser play uses the StarHermit 1.71.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.72.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -334,4 +334,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-StarHermit 1.71.0 runs the game with Auto and Custom graphics in engine Options. Auto can use a device recommendation during a platform session. Custom lets players tune render scale and visual effects within the game's quality budget.
+StarHermit 1.72.0 runs the game with Auto and Custom graphics in engine Options. Auto can use a device recommendation during a platform session. Custom lets players tune render scale and visual effects within the game's quality budget.
